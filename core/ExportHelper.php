@@ -266,9 +266,9 @@ class ExportHelper {
                     </td>
                     <td style='text-align: center; vertical-align: middle; padding-left: 8px;'>
                         <div style='font-size: 16px; font-weight: bold; text-transform: uppercase; color: #0f766e; letter-spacing: 0.8px;'>YAYASAN ISLAM AL KAHFI BATAM</div>
-                        <div style='font-size: 13px; font-weight: bold; text-transform: uppercase; color: #1e293b; margin-top: 2px;'>DIREKTORAT PENDIDIKAN</div>
-                        <div style='font-size: 9.5px; color: #475569; margin-top: 4px;'>Gedung Graha Al-Kahfi Lt. 2, Komp. Islamic Center Batam Centre, Kota Batam - Kepulauan Riau</div>
-                        <div style='font-size: 9px; color: #64748b; margin-top: 2px;'>Telp: (0778) 469123 | Pos-el: pendidikan@alkahfi.sch.id | Laman: www.aisbatam.sch.id</div>
+                        <div style='font-size: 13px; font-weight: bold; text-transform: uppercase; color: #1e293b; margin-top: 2px;'>DIVISI PENDIDIKAN</div>
+                        <div style='font-size: 9.5px; color: #475569; margin-top: 4px;'>Jl. Mayjend.RH. Sugandhi 2 No. 01 MKGR Batu Aji, Kota Batam</div>
+                        <div style='font-size: 9px; color: #64748b; margin-top: 2px;'>Telp: 0812-6859-7754 | Pos-el: edu@aisbatam.sch.id | Laman: www.aisbatam.sch.id</div>
                     </td>
                 </tr>
             </table>

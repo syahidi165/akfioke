@@ -84,16 +84,21 @@ $baseUrl = Auth::baseUrl();
 
 <!-- Tabel Daftar Penagihan di Kepala Sekolah -->
 <div class="card" style="background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); overflow: hidden;">
-    <div class="card-header" style="background: #f8fafc; border-bottom: 1px solid #e2e8f0; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
-        <div style="display: flex; align-items: center; gap: 8px;">
+    <div class="card-header" style="background: #f8fafc; border-bottom: 1px solid #e2e8f0; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             <i class="fa-solid fa-clipboard-user" style="color: #0f766e;"></i>
-            <h3 class="card-title" style="margin: 0; font-size: 1rem; font-weight: 700; color: #0f172a;">Antrean Tagihan untuk Pemanggilan Resmi Orang Tua</h3>
+            <h3 class="card-title" style="margin: 0; font-size: 1rem; font-weight: 700; color: #0f172a; margin-right: 8px;">Antrean Tagihan</h3>
+            <button type="button" id="tabKsActive" class="btn btn-sm" onclick="switchApprovalTab('active')" style="padding: 5px 12px; font-size: 0.78rem; font-weight: 700; border-radius: 6px; background: #0f766e; color: #fff; border: 1px solid #0f766e;">
+                Antrean Aktif (<?= (int)($activeCount ?? 0) ?>)
+            </button>
+            <button type="button" id="tabKsProcessed" class="btn btn-sm" onclick="switchApprovalTab('processed')" style="padding: 5px 12px; font-size: 0.78rem; font-weight: 600; border-radius: 6px; background: #fff; color: #334155; border: 1px solid #cbd5e1;">
+                Sudah Pemanggilan &amp; Pertemuan (<?= (int)($processedCount ?? 0) ?>)
+            </button>
+            <button type="button" id="tabKsLunas" class="btn btn-sm" onclick="switchApprovalTab('lunas')" style="padding: 5px 12px; font-size: 0.78rem; font-weight: 600; border-radius: 6px; background: #fff; color: #15803d; border: 1px solid #86efac;">
+                <i class="fa-solid fa-circle-check"></i> Arsip Lunas (<?= (int)($lunasCount ?? 0) ?>)
+            </button>
         </div>
-        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-            <label style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.8125rem; font-weight: 600; color: #334155; cursor: pointer; user-select: none;" title="Secara bawaan siswa yang sudah dipanggil &amp; selesai pertemuan disembunyikan. Centang untuk menampilkannya.">
-                <input type="checkbox" id="toggleShowProcessedKs" onchange="applyApprovalFilters()" style="width: 15px; height: 15px; accent-color: #0f766e; cursor: pointer;">
-                <span>Tampilkan yang Sudah Pemanggilan &amp; Pertemuan (<span id="processedCountKs"><?= (int)($processedCount ?? 0) ?></span>)</span>
-            </label>
+        <div>
             <input type="text" id="searchTable" class="form-control" placeholder="Cari santri / NIS..." style="font-size: 0.8125rem; height: 34px; width: 220px;">
         </div>
     </div>
@@ -137,7 +142,8 @@ $baseUrl = Auth::baseUrl();
                             $isProcessed = !empty($b['is_processed']);
                             $isEscalatedDeputi = !empty($b['is_escalated_deputi']);
                             $isCalled = !empty($b['is_called']);
-                            $rowBg = $isProcessed ? ($isEscalatedDeputi ? '#fdf2f8' : '#f0fdf4') : '#ffffff';
+                            $rowTab = $b['row_tab'] ?? 'active';
+                            $rowBg = ($rowTab === 'lunas' || $rowTab === 'processed') ? ($isEscalatedDeputi ? '#fdf2f8' : '#f0fdf4') : '#ffffff';
                         ?>
                             <tr class="data-row"
                                 data-search="<?= strtolower(SecurityHelper::escape($b['student_name'] . ' ' . $b['nis'] . ' ' . ($b['parent_name'] ?? ''))) ?>"
@@ -146,8 +152,8 @@ $baseUrl = Auth::baseUrl();
                                 data-non-spp="<?= (float)$b['amount_non_spp'] ?>"
                                 data-total="<?= (float)$b['amount'] ?>"
                                 data-schedule="<?= $isScheduled ? (int)strtotime($b['kepsek_schedule_date']) : 0 ?>"
-                                data-processed="<?= $isProcessed ? '1' : '0' ?>"
-                                style="border-bottom: 1px solid #f1f5f9; background: <?= $rowBg ?>; <?= $isProcessed ? 'display: none;' : '' ?>">
+                                data-tab="<?= SecurityHelper::escape($rowTab) ?>"
+                                style="border-bottom: 1px solid #f1f5f9; background: <?= $rowBg ?>; <?= $rowTab !== 'active' ? 'display: none;' : '' ?>">
                                 <td class="row-no" style="text-align: center; color: #64748b; font-size: 0.8125rem; padding: 10px;"><?= $idx + 1 ?></td>
                                 
                                 <td style="padding: 10px;">
@@ -267,51 +273,76 @@ $baseUrl = Auth::baseUrl();
                                 <!-- Aksi Kepala Sekolah -->
                                 <td style="text-align: center; padding: 10px;">
                                     <div style="display: flex; gap: 4px; justify-content: center; flex-wrap: wrap;">
-                                        
-                                        <!-- Tombol Set / Edit Jadwal Panggilan -->
-                                        <button type="button" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #0f766e; border-color: #0f766e;" onclick="openScheduleModal(<?= $b['id'] ?>, '<?= SecurityHelper::escape($b['student_name']) ?>', '<?= !empty($b['kepsek_schedule_date']) ? date('Y-m-d', strtotime($b['kepsek_schedule_date'])) : date('Y-m-d', strtotime('+2 days')) ?>', '<?= !empty($b['kepsek_schedule_date']) ? date('H:i', strtotime($b['kepsek_schedule_date'])) : '09:00' ?>', '<?= SecurityHelper::escape($b['kepsek_schedule_place'] ?: 'Ruang Kepala Sekolah') ?>')" title="Atur Jadwal Pertemuan / Panggilan FR 8001C">
-                                            <i class="fa-solid fa-calendar-plus"></i> Set Jadwal
-                                        </button>
+                                        <?php if ($rowTab === 'lunas'): ?>
+                                            <a href="<?= $baseUrl ?>/tagihan/cetak-fr8001c/<?= $b['id'] ?>" target="_blank" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #0284c7; border-color: #0284c7;" title="Lihat / Cetak Surat Pemanggilan FR 8001C">
+                                                <i class="fa-solid fa-print"></i> FR 8001C
+                                            </a>
+                                            <a href="<?= $baseUrl ?>/tagihan/cetak-fr8001d/<?= $b['id'] ?>" target="_blank" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #7c3aed; border-color: #7c3aed;" title="Lihat / Cetak Form Kesepakatan FR 8001D">
+                                                <i class="fa-solid fa-file-signature"></i> FR 8001D
+                                            </a>
+                                            <form method="POST" action="<?= $baseUrl ?>/tagihan/archive-escalation" style="display: inline; margin: 0;" onsubmit="return confirm('Hapus <?= SecurityHelper::escape($b['student_name']) ?> dari daftar eskalasi? Data tagihan lunas &amp; riwayat pembayaran di Tata Usaha tetap aman.');">
+                                                <?= CSRF::field() ?>
+                                                <input type="hidden" name="bill_id" value="<?= (int)$b['id'] ?>">
+                                                <button type="submit" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #dc2626; border-color: #fca5a5;" title="Bersihkan dari daftar eskalasi KS (data TU tetap aman)">
+                                                    <i class="fa-solid fa-trash-can"></i> Hapus dari Daftar
+                                                </button>
+                                            </form>
+                                        <?php else: ?>
+                                            <!-- Tombol Set / Edit Jadwal Panggilan -->
+                                            <button type="button" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #0f766e; border-color: #0f766e;" onclick="openScheduleModal(<?= $b['id'] ?>, '<?= SecurityHelper::escape($b['student_name']) ?>', '<?= !empty($b['kepsek_schedule_date']) ? date('Y-m-d', strtotime($b['kepsek_schedule_date'])) : date('Y-m-d', strtotime('+2 days')) ?>', '<?= !empty($b['kepsek_schedule_date']) ? date('H:i', strtotime($b['kepsek_schedule_date'])) : '09:00' ?>', '<?= SecurityHelper::escape($b['kepsek_schedule_place'] ?: 'Ruang Kepala Sekolah') ?>')" title="Atur Jadwal Pertemuan / Panggilan FR 8001C">
+                                                <i class="fa-solid fa-calendar-plus"></i> Set Jadwal
+                                            </button>
 
-                                        <!-- Cetak Surat Pemanggilan FR 8001C -->
-                                        <a href="<?= $baseUrl ?>/tagihan/cetak-fr8001c/<?= $b['id'] ?>" target="_blank" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #0284c7; border-color: #0284c7;" title="Cetak Surat Pemanggilan FR 8001C (2 Kolom & Jadwal)">
-                                            <i class="fa-solid fa-print"></i> FR 8001C
-                                        </a>
+                                            <!-- Cetak Surat Pemanggilan FR 8001C -->
+                                            <a href="<?= $baseUrl ?>/tagihan/cetak-fr8001c/<?= $b['id'] ?>" target="_blank" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #0284c7; border-color: #0284c7;" title="Cetak Surat Pemanggilan FR 8001C (2 Kolom & Jadwal)">
+                                                <i class="fa-solid fa-print"></i> FR 8001C
+                                            </a>
 
-                                        <!-- Cetak Form Kesepakatan FR 8001D -->
-                                        <a href="<?= $baseUrl ?>/tagihan/cetak-fr8001d/<?= $b['id'] ?>" target="_blank" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #7c3aed; border-color: #7c3aed;" title="Cetak Form Kesepakatan FR 8001D untuk Orang Tua">
-                                            <i class="fa-solid fa-file-signature"></i> FR 8001D
-                                        </a>
+                                            <!-- Cetak Form Kesepakatan FR 8001D -->
+                                            <a href="<?= $baseUrl ?>/tagihan/cetak-fr8001d/<?= $b['id'] ?>" target="_blank" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #7c3aed; border-color: #7c3aed;" title="Cetak Form Kesepakatan FR 8001D untuk Orang Tua">
+                                                <i class="fa-solid fa-file-signature"></i> FR 8001D
+                                            </a>
 
-                                        <!-- Kirim Surat via Email (Lampiran PDF FR 8001C) -->
-                                        <button type="button" class="btn btn-outline btn-sm"
-                                                style="padding: 4px 8px; font-size: 0.75rem; <?= $emailSent ? 'background: #f0fdf4; color: #15803d; border-color: #86efac; font-weight: 600;' : 'color: #0369a1; border-color: #0369a1;' ?>"
-                                                data-bill-id="<?= (int)$b['id'] ?>"
-                                                data-student-name="<?= SecurityHelper::escape($b['student_name']) ?>"
-                                                data-parent-email="<?= SecurityHelper::escape($b['parent_email'] ?? '') ?>"
-                                                data-email-sent="<?= $emailSent ? '1' : '0' ?>"
-                                                data-email-sent-at="<?= SecurityHelper::escape($emailSentAtFmt) ?>"
-                                                data-email-sent-to="<?= SecurityHelper::escape($emailSentTo) ?>"
-                                                data-email-count="<?= $emailCount ?>"
-                                                onclick="openEmailKepsekModal(this)"
-                                                title="<?= $emailSent ? 'PERHATIAN: Email FR 8001C sudah dikirim (' . SecurityHelper::escape($emailSentAtFmt) . '). Klik hanya jika perlu mengirim ulang.' : 'Kirim Surat Pemanggilan FR 8001C via Email dengan Lampiran PDF' ?>">
-                                            <i class="fa-solid <?= $emailSent ? 'fa-envelope-circle-check' : 'fa-paper-plane' ?>"></i> <?= $emailSent ? 'Email Terkirim' : 'Kirim Email 8001C' ?>
-                                        </button>
+                                            <!-- Kirim Surat via Email (Lampiran PDF FR 8001C) -->
+                                            <button type="button" class="btn btn-outline btn-sm"
+                                                    style="padding: 4px 8px; font-size: 0.75rem; <?= $emailSent ? 'background: #f0fdf4; color: #15803d; border-color: #86efac; font-weight: 600;' : 'color: #0369a1; border-color: #0369a1;' ?>"
+                                                    data-bill-id="<?= (int)$b['id'] ?>"
+                                                    data-student-name="<?= SecurityHelper::escape($b['student_name']) ?>"
+                                                    data-parent-email="<?= SecurityHelper::escape($b['parent_email'] ?? '') ?>"
+                                                    data-email-sent="<?= $emailSent ? '1' : '0' ?>"
+                                                    data-email-sent-at="<?= SecurityHelper::escape($emailSentAtFmt) ?>"
+                                                    data-email-sent-to="<?= SecurityHelper::escape($emailSentTo) ?>"
+                                                    data-email-count="<?= $emailCount ?>"
+                                                    onclick="openEmailKepsekModal(this)"
+                                                    title="<?= $emailSent ? 'PERHATIAN: Email FR 8001C sudah dikirim (' . SecurityHelper::escape($emailSentAtFmt) . '). Klik hanya jika perlu mengirim ulang.' : 'Kirim Surat Pemanggilan FR 8001C via Email dengan Lampiran PDF' ?>">
+                                                <i class="fa-solid <?= $emailSent ? 'fa-envelope-circle-check' : 'fa-paper-plane' ?>"></i> <?= $emailSent ? 'Email Terkirim' : 'Kirim Email 8001C' ?>
+                                            </button>
 
-                                        <!-- Modal Kesepakatan Saat Ortu Datang -->
-                                        <button type="button" class="btn btn-primary btn-sm" style="padding: 4px 8px; font-size: 0.75rem; background: #059669; border-color: #059669; font-weight: 600;" onclick="openKesepakatanModal(<?= $b['id'] ?>, <?= $b['student_id'] ?>, '<?= SecurityHelper::escape($b['student_name']) ?>', '<?= SecurityHelper::escape($b['class_name'] ?? '') ?>', '<?= SecurityHelper::escape($b['parent_name'] ?? '') ?>', '<?= SecurityHelper::escape($b['nik'] ?? '') ?>', '<?= SecurityHelper::escape($b['parent_phone'] ?? '') ?>', '<?= SecurityHelper::escape($b['alamat'] ?? '') ?>', <?= (float)$b['amount'] ?>)" title="Setujui Kesepakatan Orang Tua (FR 8001D) & Teruskan ke Buku Cicilan TU">
-                                            <i class="fa-solid fa-handshake"></i> Kesepakatan
-                                        </button>
+                                            <!-- Modal Kesepakatan Saat Ortu Datang -->
+                                            <button type="button" class="btn btn-primary btn-sm" style="padding: 4px 8px; font-size: 0.75rem; background: #059669; border-color: #059669; font-weight: 600;" onclick="openKesepakatanModal(<?= $b['id'] ?>, <?= $b['student_id'] ?>, '<?= SecurityHelper::escape($b['student_name']) ?>', '<?= SecurityHelper::escape($b['class_name'] ?? '') ?>', '<?= SecurityHelper::escape($b['parent_name'] ?? '') ?>', '<?= SecurityHelper::escape($b['nik'] ?? '') ?>', '<?= SecurityHelper::escape($b['parent_phone'] ?? '') ?>', '<?= SecurityHelper::escape($b['alamat'] ?? '') ?>', <?= (float)$b['amount'] ?>)" title="Setujui Kesepakatan Orang Tua (FR 8001D) & Teruskan ke Buku Cicilan TU">
+                                                <i class="fa-solid fa-handshake"></i> Kesepakatan
+                                            </button>
 
-                                        <!-- Mark Selesai KS dengan Opsi Upload Form TTD -->
-                                        <button type="button" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #16a34a; border-color: #16a34a;" onclick="openSelesaiKepsekModal(<?= $b['id'] ?>, '<?= SecurityHelper::escape($b['student_name']) ?>')" title="Tandai Selesai di KS & Upload Berkas TTD (Opsional)">
-                                            <i class="fa-solid fa-check"></i> Selesai
-                                        </button>
+                                            <!-- Mark Selesai KS dengan Opsi Upload Form TTD -->
+                                            <button type="button" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #16a34a; border-color: #16a34a;" onclick="openSelesaiKepsekModal(<?= $b['id'] ?>, '<?= SecurityHelper::escape($b['student_name']) ?>')" title="Tandai Selesai di KS & Upload Berkas TTD (Opsional)">
+                                                <i class="fa-solid fa-check"></i> Selesai
+                                            </button>
 
-                                        <!-- Eskalasi ke Yayasan / Deputi -->
-                                        <button type="button" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #be185d; border-color: #be185d;" onclick="openEskalasiDeputiModal(<?= $b['id'] ?>, '<?= SecurityHelper::escape($b['student_name']) ?>', '<?= SecurityHelper::formatRupiah((float)$b['amount']) ?>')" title="Eskalasi ke Yayasan (Deputi Direktur Pendidikan)">
-                                            <i class="fa-solid fa-triangle-exclamation"></i> Ke Yayasan
-                                        </button>
+                                            <!-- Eskalasi ke Yayasan / Deputi -->
+                                            <button type="button" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #be185d; border-color: #be185d;" onclick="openEskalasiDeputiModal(<?= $b['id'] ?>, '<?= SecurityHelper::escape($b['student_name']) ?>', '<?= SecurityHelper::formatRupiah((float)$b['amount']) ?>')" title="Eskalasi ke Yayasan (Deputi Direktur Pendidikan)">
+                                                <i class="fa-solid fa-triangle-exclamation"></i> Ke Yayasan
+                                            </button>
+
+                                            <?php if ($rowTab === 'processed'): ?>
+                                                <form method="POST" action="<?= $baseUrl ?>/tagihan/archive-escalation" style="display: inline; margin: 0;" onsubmit="return confirm('Hapus <?= SecurityHelper::escape($b['student_name']) ?> dari daftar eskalasi? Data tagihan &amp; riwayat di Tata Usaha tetap aman.');">
+                                                    <?= CSRF::field() ?>
+                                                    <input type="hidden" name="bill_id" value="<?= (int)$b['id'] ?>">
+                                                    <button type="submit" class="btn btn-outline btn-sm" style="padding: 4px 8px; font-size: 0.75rem; color: #dc2626; border-color: #fca5a5;" title="Bersihkan dari daftar eskalasi KS">
+                                                        <i class="fa-solid fa-trash-can"></i> Hapus dari Daftar
+                                                    </button>
+                                                </form>
+                                            <?php endif; ?>
+                                        <?php endif; ?>
                                     </div>
                                 </td>
                             </tr>
@@ -319,12 +350,7 @@ $baseUrl = Auth::baseUrl();
                         <tr id="emptyFilteredRowKs" style="display: none;">
                             <td colspan="7" style="text-align: center; padding: 36px 20px; color: #64748b; font-size: 0.875rem;">
                                 <i class="fa-solid fa-circle-check" style="font-size: 2rem; margin-bottom: 8px; display: block; color: #10b981; opacity: 0.75;"></i>
-                                Tidak ada antrean tagihan aktif yang ditampilkan saat ini.
-                                <?php if ((int)($processedCount ?? 0) > 0): ?>
-                                    <div style="margin-top: 4px; font-size: 0.8125rem; color: #475569;">
-                                        Terdapat <strong><?= (int)$processedCount ?></strong> siswa yang sudah dilakukan pemanggilan &amp; pertemuan (otomatis disembunyikan). Centang kotak <strong>Tampilkan yang Sudah Pemanggilan &amp; Pertemuan</strong> di kanan atas tabel bila ingin menampilkannya.
-                                    </div>
-                                <?php endif; ?>
+                                <span id="emptyFilteredMsgKs">Tidak ada data pada tab ini.</span>
                             </td>
                         </tr>
                     <?php endif; ?>
@@ -625,19 +651,45 @@ $baseUrl = Auth::baseUrl();
 </div>
 
 <script>
-// Filter pencarian + otomatis sembunyikan siswa yang sudah pemanggilan & pertemuan (kecuali dicentang)
+let currentApprovalTab = 'active';
+
+function switchApprovalTab(tab) {
+    currentApprovalTab = tab;
+    const tabs = {
+        active:    { el: document.getElementById('tabKsActive'),    bg: '#0f766e', border: '#0f766e', color: '#fff', offColor: '#0f766e' },
+        processed: { el: document.getElementById('tabKsProcessed'), bg: '#0284c7', border: '#0284c7', color: '#fff', offColor: '#334155' },
+        lunas:     { el: document.getElementById('tabKsLunas'),     bg: '#15803d', border: '#15803d', color: '#fff', offColor: '#15803d' }
+    };
+    Object.keys(tabs).forEach(function(k) {
+        const t = tabs[k];
+        if (!t.el) return;
+        if (k === tab) {
+            t.el.style.background = t.bg;
+            t.el.style.color = t.color;
+            t.el.style.borderColor = t.border;
+            t.el.style.fontWeight = '700';
+        } else {
+            t.el.style.background = '#fff';
+            t.el.style.color = t.offColor;
+            t.el.style.borderColor = (k === 'lunas') ? '#86efac' : '#cbd5e1';
+            t.el.style.fontWeight = '600';
+        }
+    });
+    applyApprovalFilters();
+}
+
+// Filter pencarian + pemisahan 3 tab (Antrean Aktif / Sudah Pemanggilan & Pertemuan / Arsip Lunas)
 function applyApprovalFilters() {
     const searchInput = document.getElementById('searchTable');
-    const toggleShow = document.getElementById('toggleShowProcessedKs');
     const emptyRow = document.getElementById('emptyFilteredRowKs');
+    const emptyMsg = document.getElementById('emptyFilteredMsgKs');
     const query = searchInput ? (searchInput.value || '').toLowerCase() : '';
-    const showProcessed = toggleShow ? toggleShow.checked : false;
 
     let visibleNo = 1;
     document.querySelectorAll('#tbodyApprovalKs tr.data-row').forEach(function(row) {
         const search = row.getAttribute('data-search') || '';
-        const isProcessed = row.getAttribute('data-processed') === '1';
-        const visible = search.includes(query) && (showProcessed || !isProcessed);
+        const rowTab = row.getAttribute('data-tab') || 'active';
+        const visible = search.includes(query) && (rowTab === currentApprovalTab);
         row.style.display = visible ? '' : 'none';
         if (visible) {
             const noCell = row.querySelector('.row-no');
@@ -646,7 +698,20 @@ function applyApprovalFilters() {
     });
 
     if (emptyRow) {
-        emptyRow.style.display = (visibleNo === 1) ? '' : 'none';
+        if (visibleNo === 1) {
+            if (emptyMsg) {
+                if (currentApprovalTab === 'active') {
+                    emptyMsg.innerText = 'Tidak ada antrean tagihan aktif yang perlu ditindaklanjuti saat ini.';
+                } else if (currentApprovalTab === 'processed') {
+                    emptyMsg.innerText = 'Belum ada siswa pada tab Sudah Pemanggilan & Pertemuan (Belum Lunas).';
+                } else {
+                    emptyMsg.innerText = 'Belum ada arsip siswa yang berstatus Lunas TU.';
+                }
+            }
+            emptyRow.style.display = '';
+        } else {
+            emptyRow.style.display = 'none';
+        }
     }
 }
 

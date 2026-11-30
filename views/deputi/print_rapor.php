@@ -309,11 +309,11 @@ $taName = $currentTa['name'] ?? '2026/2027';
             </td>
             <td class="kop-text">
                 <div class="kop-inst">YAYASAN ISLAM AL-KAHFI BATAM</div>
-                <div class="kop-dept">DIREKTORAT PENDIDIKAN</div>
+                <div class="kop-dept">DIVISI PENDIDIKAN</div>
                 <div class="kop-tagline">Meniti Jejak Generasi Islam Pertama</div>
                 <div class="kop-address">
-                    Kompleks Al-Kahfi Islamic School, Jl. Jenderal Sudirman, Ruko Superblock Imperium Blok A40-47B, Taman Baloi, Batam Kota, Batam 29444<br>
-                    Telepon: (0778) 7485869 / 0811-700-9257 &bull; Email: pendidikan@alkahfi.sch.id &bull; Website: www.aisbatam.sch.id
+                    Jl. Mayjend.RH. Sugandhi 2 No. 01 MKGR Batu Aji, Kota Batam<br>
+                    Telp: 0812-6859-7754 &bull; Pos-el: edu@aisbatam.sch.id &bull; Laman: www.aisbatam.sch.id
                 </div>
             </td>
             <td style="width: 12%;"></td>

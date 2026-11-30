@@ -1797,6 +1797,32 @@ class TagihanController extends Controller {
         }
     }
 
+    private static bool $escalationArchiveChecked = false;
+
+    /**
+     * Guard idempoten agar kolom arsip daftar eskalasi (kepsek_archived_at & deputi_archived_at) tersedia.
+     */
+    private static function ensureEscalationArchiveColumns(): void {
+        if (self::$escalationArchiveChecked) {
+            return;
+        }
+        self::$escalationArchiveChecked = true;
+        try {
+            $cols = array_column(Database::fetchAll("SHOW COLUMNS FROM bills"), 'Field');
+            $defs = [
+                'kepsek_archived_at' => "DATETIME NULL DEFAULT NULL",
+                'deputi_archived_at' => "DATETIME NULL DEFAULT NULL",
+            ];
+            foreach ($defs as $col => $def) {
+                if (!in_array($col, $cols, true)) {
+                    Database::execute("ALTER TABLE bills ADD COLUMN `{$col}` {$def}");
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('Gagal memastikan kolom archive eskalasi bills: ' . $e->getMessage());
+        }
+    }
+
     private function handleSignedUploads(int $billId, string $level): array {
         $paths = [];
         $publicDir = dirname(__DIR__, 2) . '/public/uploads/tagihan/signed';
@@ -2002,6 +2028,7 @@ class TagihanController extends Controller {
         $this->requireRole(['kepala_sekolah', 'deputi_pendidikan']);
         self::ensureSignedColumns();
         self::ensureEmailTrackingColumns();
+        self::ensureEscalationArchiveColumns();
         $unitId = Auth::unitId();
         $kepsekInfo = $this->resolveUnitSigner($unitId, 'kepala_sekolah');
 
@@ -2017,29 +2044,35 @@ class TagihanController extends Controller {
              FROM bills b 
              JOIN students s ON b.student_id = s.id 
              JOIN units u ON b.unit_id = u.id 
-             WHERE b.unit_id = ? AND (b.pipeline_stage IN ('escalated_kepsek', 'kepsek_summon_sent', 'selesai_kepsek') OR b.status = 'Tertunggak')
+             WHERE b.unit_id = ?
+               AND b.kepsek_archived_at IS NULL
+               AND (b.pipeline_stage IN ('escalated_kepsek', 'kepsek_summon_sent', 'selesai_kepsek') OR b.status = 'Tertunggak')
              ORDER BY FIELD(b.pipeline_stage, 'escalated_kepsek', 'kepsek_summon_sent', 'selesai_kepsek') ASC, class_name ASC, s.nama ASC",
             [$unitId]
         );
 
-        $pendingCount = 0;
+        $activeCount = 0;
         $totalNominalPending = 0;
-        $processedCount = 0;
+        $processedUnpaidCount = 0;
+        $lunasCount = 0;
         foreach ($bills as &$bRow) {
             $bRow['kepsek_name'] = $kepsekInfo['nama'];
             $bRow['kepsek_phone'] = $kepsekInfo['phone'];
 
             $stage = (string)($bRow['pipeline_stage'] ?? '');
+            $isLunas = (($bRow['status'] ?? '') === 'Lunas');
             $emailSent = !empty($bRow['kepsek_email_8001c_sent_at']) || ((int)($bRow['kepsek_email_8001c_count'] ?? 0) > 0);
             $isCalled = !empty($bRow['kepsek_schedule_date']) || !empty($bRow['kepsek_summon_sent_at']) || $stage === 'kepsek_summon_sent' || $emailSent;
             $hasKsSignedDoc = (($bRow['signed_uploaded_by_level'] ?? '') === 'kepala_sekolah')
                 && (!empty($bRow['signed_fr8001c_path']) || !empty($bRow['signed_fr8001d_path']));
             $isEscalatedDeputi = in_array($stage, ['escalated_deputi', 'deputi_summon_sent', 'selesai_deputi'], true);
-            $isProcessed = (($bRow['status'] ?? '') === 'Lunas')
+            $isProcessed = $isLunas
                 || ($stage === 'selesai_kepsek')
                 || $isEscalatedDeputi
                 || ((int)($bRow['agreement_count'] ?? 0) > 0)
                 || $hasKsSignedDoc;
+
+            $rowTab = $isLunas ? 'lunas' : ($isProcessed ? 'processed' : 'active');
 
             $bRow['email_8001c_sent'] = $emailSent;
             $bRow['email_8001c_sent_at'] = $bRow['kepsek_email_8001c_sent_at'] ?? null;
@@ -2049,11 +2082,14 @@ class TagihanController extends Controller {
             $bRow['is_processed'] = $isProcessed;
             $bRow['is_escalated_deputi'] = $isEscalatedDeputi;
             $bRow['has_ks_signed_doc'] = $hasKsSignedDoc;
+            $bRow['row_tab'] = $rowTab;
 
-            if ($isProcessed) {
-                $processedCount++;
+            if ($rowTab === 'lunas') {
+                $lunasCount++;
+            } elseif ($rowTab === 'processed') {
+                $processedUnpaidCount++;
             } else {
-                $pendingCount++;
+                $activeCount++;
                 $totalNominalPending += (float)$bRow['amount'];
             }
         }
@@ -2064,8 +2100,10 @@ class TagihanController extends Controller {
         $this->view('tagihan/approval', [
             'pageTitle'           => 'Penagihan Kepala Sekolah & Pemanggilan Orang Tua (FR 8001C/D)',
             'bills'               => $bills,
-            'pendingCount'        => $pendingCount,
-            'processedCount'      => $processedCount,
+            'pendingCount'        => $activeCount,
+            'activeCount'         => $activeCount,
+            'processedCount'      => $processedUnpaidCount,
+            'lunasCount'          => $lunasCount,
             'totalNominalPending' => $totalNominalPending,
             'kepsekEmp'           => $kepsekEmp,
             'lastImportMeta'      => $this->getUnitLastImportMeta($unitId)
@@ -2401,7 +2439,7 @@ class TagihanController extends Controller {
             $ts = strtotime($bill['deputi_schedule_date']);
             $schedText = "
             <div style='margin: 14px 0; padding: 10px 14px; background: #ecfdf5; border-left: 4px solid #059669;'>
-                <strong>Jadwal Pertemuan Orang Tua di Kantor Yayasan:</strong><br>
+                <strong>Jadwal Pertemuan Orang Tua:</strong><br>
                 Hari / Tanggal : <strong>" . SecurityHelper::formatTanggalIndo(date('Y-m-d', $ts)) . "</strong><br>
                 Pukul / Waktu &nbsp;: <strong>" . date('H:i', $ts) . " WIB</strong><br>
                 Tempat &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: <strong>" . SecurityHelper::escape($bill['deputi_schedule_place'] ?: 'Ruang Rapat Direktorat Pendidikan Yayasan') . "</strong>
@@ -2929,6 +2967,7 @@ class TagihanController extends Controller {
         $this->requireRole('deputi_pendidikan');
         self::ensureSignedColumns();
         self::ensureEmailTrackingColumns();
+        self::ensureEscalationArchiveColumns();
 
         $bills = Database::fetchAll(
             "SELECT b.*, s.nama as student_name, s.nis, COALESCE(NULLIF(s.father_name, ''), NULLIF(s.mother_name, ''), 'Wali Santri') as parent_name, s.parent_phone, s.parent_email, 
@@ -2943,23 +2982,28 @@ class TagihanController extends Controller {
              LEFT JOIN class_students cs ON s.id = cs.student_id AND cs.status = 'Aktif' 
              LEFT JOIN classes c ON cs.class_id = c.id 
              LEFT JOIN employees ks ON u.id = ks.unit_id AND (ks.position LIKE '%Kepala Sekolah%' OR ks.level_posisi LIKE '%Kepala Sekolah%' OR ks.level_posisi LIKE '%Kepsek%' OR ks.level_posisi LIKE '%Kanit%')
-             WHERE b.pipeline_stage IN ('escalated_deputi', 'deputi_summon_sent', 'selesai_deputi') 
+             WHERE b.deputi_archived_at IS NULL
+               AND b.pipeline_stage IN ('escalated_deputi', 'deputi_summon_sent', 'selesai_deputi') 
              ORDER BY FIELD(b.pipeline_stage, 'escalated_deputi', 'deputi_summon_sent', 'selesai_deputi') ASC, b.due_date ASC"
         );
 
-        $pendingCount = 0;
+        $activeCount = 0;
         $totalNominal = 0;
-        $processedCount = 0;
+        $processedUnpaidCount = 0;
+        $lunasCount = 0;
         foreach ($bills as &$bRow) {
             $stage = (string)($bRow['pipeline_stage'] ?? '');
+            $isLunas = (($bRow['status'] ?? '') === 'Lunas');
             $emailSent = !empty($bRow['deputi_email_8001c_sent_at']) || ((int)($bRow['deputi_email_8001c_count'] ?? 0) > 0);
             $isCalled = !empty($bRow['deputi_schedule_date']) || !empty($bRow['deputi_summon_sent_at']) || $stage === 'deputi_summon_sent' || $emailSent;
             $hasDeputiSignedDoc = (($bRow['signed_uploaded_by_level'] ?? '') === 'deputi_pendidikan')
                 && (!empty($bRow['signed_fr8001c_path']) || !empty($bRow['signed_fr8001d_path']));
-            $isProcessed = (($bRow['status'] ?? '') === 'Lunas')
+            $isProcessed = $isLunas
                 || ($stage === 'selesai_deputi')
                 || ((int)($bRow['deputi_agreement_count'] ?? 0) > 0)
                 || $hasDeputiSignedDoc;
+
+            $rowTab = $isLunas ? 'lunas' : ($isProcessed ? 'processed' : 'active');
 
             $bRow['email_8001c_sent'] = $emailSent;
             $bRow['email_8001c_sent_at'] = $bRow['deputi_email_8001c_sent_at'] ?? null;
@@ -2968,11 +3012,14 @@ class TagihanController extends Controller {
             $bRow['is_called'] = $isCalled;
             $bRow['is_processed'] = $isProcessed;
             $bRow['has_deputi_signed_doc'] = $hasDeputiSignedDoc;
+            $bRow['row_tab'] = $rowTab;
 
-            if ($isProcessed) {
-                $processedCount++;
+            if ($rowTab === 'lunas') {
+                $lunasCount++;
+            } elseif ($rowTab === 'processed') {
+                $processedUnpaidCount++;
             } else {
-                $pendingCount++;
+                $activeCount++;
                 $totalNominal += (float)$bRow['amount'];
             }
         }
@@ -3008,8 +3055,10 @@ class TagihanController extends Controller {
         $this->view('tagihan/eskalasi_deputi', [
             'pageTitle'        => 'Eskalasi Penagihan Yayasan & Pemanggilan Deputi (FR 8001C Kop Yayasan)',
             'bills'            => $bills,
-            'pendingCount'     => $pendingCount,
-            'processedCount'   => $processedCount,
+            'pendingCount'     => $activeCount,
+            'activeCount'      => $activeCount,
+            'processedCount'   => $processedUnpaidCount,
+            'lunasCount'       => $lunasCount,
             'totalNominal'     => $totalNominal,
             'importMetaByUnit' => $importMetaByUnit
         ]);
@@ -3171,6 +3220,51 @@ class TagihanController extends Controller {
         ]);
         $this->setFlash('success', 'Penagihan telah ditandai SELESAI di tingkat Deputi Direktur Pendidikan Yayasan' . (!empty($signedFiles) ? ' beserta berkas TTD tersimpan.' : '.'));
         $this->redirect(Auth::baseUrl() . '/tagihan/eskalasi-deputi');
+    }
+
+    /**
+     * Soft-archive baris siswa dari daftar eskalasi Kepala Sekolah / Deputi
+     * tanpa menghapus data tagihan & riwayat pembayaran di Tata Usaha.
+     */
+    public function archiveEscalation(): void {
+        $this->requireRole(['kepala_sekolah', 'deputi_pendidikan']);
+        self::ensureEscalationArchiveColumns();
+
+        $billId = (int)($_POST['bill_id'] ?? 0);
+        $role = Auth::activeRoleName();
+        $redirectUrl = ($role === 'deputi_pendidikan')
+            ? (Auth::baseUrl() . '/tagihan/eskalasi-deputi')
+            : (Auth::baseUrl() . '/tagihan/approval');
+
+        if ($billId <= 0) {
+            $this->setFlash('danger', 'ID tagihan tidak valid.');
+            $this->redirect($redirectUrl);
+            return;
+        }
+
+        if ($role === 'deputi_pendidikan') {
+            $bill = Database::fetch("SELECT id, unit_id FROM bills WHERE id = ?", [$billId]);
+            if (!$bill) {
+                $this->setFlash('danger', 'Data tagihan tidak ditemukan.');
+                $this->redirect($redirectUrl);
+                return;
+            }
+            $this->assertUnitOwnership('bills', $billId, 'unit_id');
+            Database::execute("UPDATE bills SET deputi_archived_at = NOW() WHERE id = ?", [$billId]);
+        } else {
+            $unitId = Auth::unitId();
+            $bill = Database::fetch("SELECT id FROM bills WHERE id = ? AND unit_id = ?", [$billId, $unitId]);
+            if (!$bill) {
+                $this->setFlash('danger', 'Data tagihan tidak ditemukan atau bukan milik unit Anda.');
+                $this->redirect($redirectUrl);
+                return;
+            }
+            Database::execute("UPDATE bills SET kepsek_archived_at = NOW() WHERE id = ? AND unit_id = ?", [$billId, $unitId]);
+        }
+
+        AuditLog::log('ARCHIVE_ESCALATION_ROW', 'bills', $billId, null, ['role' => $role]);
+        $this->setFlash('success', 'Data siswa telah dihapus dari daftar eskalasi (riwayat tagihan & pembayaran di Tata Usaha tetap aman).');
+        $this->redirect($redirectUrl);
     }
 
     // =========================================================================

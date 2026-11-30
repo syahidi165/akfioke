@@ -309,6 +309,7 @@ Router::post('/tagihan/deputi/kirim-email', [TagihanController::class, 'kirimEma
 Router::get('/tagihan/cetak-fr8001c-deputi/:id', [TagihanController::class, 'printSuratFR8001CDeputi']);
 Router::get('/tagihan/cetak-fr8001d-deputi/:id', [TagihanController::class, 'printSuratFR8001DDeputi']);
 Router::post('/tagihan/mark-selesai-deputi', [TagihanController::class, 'markSelesaiDeputi']);
+Router::post('/tagihan/archive-escalation', [TagihanController::class, 'archiveEscalation']);
 
 // Menu Baru Akun TU: Buku & Kartu Cicilan Siswa (FR 8001D)
 Router::get('/tagihan/cicilan', [TagihanController::class, 'cicilanList']);

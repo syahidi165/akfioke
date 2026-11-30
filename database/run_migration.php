@@ -267,4 +267,12 @@ try {
     echo "[SKIP] Migrasi pelacakan email FR 8001C: " . $e->getMessage() . "\n";
 }
 
+// 16. Migrasi Arsip Daftar Eskalasi Penagihan (kepsek_archived_at & deputi_archived_at)
+try {
+    require_once __DIR__ . '/migrate_bills_escalation_archive.php';
+    echo "[OK] Migrasi arsip daftar eskalasi penagihan selesai.\n";
+} catch (\Throwable $e) {
+    echo "[SKIP] Migrasi arsip eskalasi: " . $e->getMessage() . "\n";
+}
+
 echo "=== MIGRASI SELESAI DENGAN SUKSES! ===\n";
