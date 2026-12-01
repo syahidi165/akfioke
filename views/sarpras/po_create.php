@@ -32,6 +32,11 @@ $initialUnitId = (int)($unit['id'] ?? 2);
 <form method="POST" action="<?= $baseUrl ?>/sarpras/po/save" enctype="multipart/form-data" id="poForm">
     <?= $csrfField ?>
 
+    <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; font-size: 13px; color: #1e40af; display: flex; align-items: center; gap: 10px;">
+        <i class="fa-solid fa-circle-exclamation" style="font-size: 16px;"></i>
+        <span><strong>Perhatian:</strong> Seluruh isian formulir PO (termasuk Kategori Dokumen, Tanggal Delivery, Spesifikasi Item, Tanggal Waktu Pengadaan, Kategori Aset, Foto Referensi, dan Catatan Khusus) <strong>wajib diisi lengkap oleh Sarpras</strong>.</span>
+    </div>
+
     <!-- HEADER KOP & INFORMASI DASAR PO -->
     <div class="card" style="margin-bottom: 24px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; border-radius: 12px;">
         <div class="card-header" style="background: #f8fafc; border-bottom: 1px solid #e2e8f0; padding: 16px 20px;">
@@ -40,7 +45,7 @@ $initialUnitId = (int)($unit['id'] ?? 2);
             </h3>
         </div>
         <div class="card-body" style="padding: 20px;">
-            <div class="grid-cols-3" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 16px;">
+            <div class="grid-cols-3" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 16px;">
                 <div>
                     <label class="form-label" style="font-weight: 600; font-size: 12px; color: #334155; margin-bottom: 4px; display: block;">
                         No. Referensi PO <span class="text-danger">*</span>
@@ -54,6 +59,17 @@ $initialUnitId = (int)($unit['id'] ?? 2);
                         Tanggal Pengajuan <span class="text-danger">*</span>
                     </label>
                     <input type="date" name="request_date" class="form-control" value="<?= date('Y-m-d') ?>" required>
+                </div>
+
+                <div>
+                    <label class="form-label" style="font-weight: 600; font-size: 12px; color: #334155; margin-bottom: 4px; display: block;">
+                        Kategori Dokumen PO <span class="text-danger">*</span>
+                    </label>
+                    <select name="po_category" class="form-control" required style="font-weight: 700; color: #0f766e;">
+                        <option value="">-- Pilih Kategori Dokumen --</option>
+                        <option value="Perawatan">Perawatan (Pemeliharaan / Perbaikan)</option>
+                        <option value="Peremajaan">Peremajaan (Penggantian / Pembaharuan)</option>
+                    </select>
                 </div>
 
                 <div>
@@ -85,18 +101,18 @@ $initialUnitId = (int)($unit['id'] ?? 2);
                 </div>
                 <div>
                     <label class="form-label" style="font-weight: 600; font-size: 12px; color: #334155; margin-bottom: 4px; display: block;">
-                        Pengadaan Melalui
+                        Pengadaan Melalui <span class="text-danger">*</span>
                     </label>
-                    <input type="text" name="procurement_division" class="form-control" value="Divisi Pengadaan Barang" readonly style="background: #f8fafc;">
+                    <input type="text" name="procurement_division" class="form-control" value="Divisi Pengadaan Barang" readonly required style="background: #f8fafc;">
                 </div>
             </div>
 
             <div class="grid-cols-2" style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px;">
                 <div>
                     <label class="form-label" style="font-weight: 600; font-size: 12px; color: #334155; margin-bottom: 4px; display: block;">
-                        Tanggal Delivery Yang Diharapkan
+                        Tanggal Delivery Yang Diharapkan <span class="text-danger">*</span>
                     </label>
-                    <input type="date" name="delivery_date" class="form-control" value="<?= date('Y-m-d', strtotime('+7 days')) ?>">
+                    <input type="date" name="delivery_date" class="form-control" value="<?= date('Y-m-d', strtotime('+7 days')) ?>" required>
                 </div>
                 <div>
                     <label class="form-label" style="font-weight: 600; font-size: 12px; color: #334155; margin-bottom: 4px; display: block;">
@@ -145,15 +161,15 @@ $initialUnitId = (int)($unit['id'] ?? 2);
                         <tr style="background: #0f766e; color: #ffffff; font-size: 12px; text-transform: uppercase;">
                             <th style="padding: 12px 10px; width: 40px; text-align: center;">No</th>
                             <th style="padding: 12px 10px; min-width: 220px;">Pilih Aset / Deskripsi Item *</th>
-                            <th style="padding: 12px 10px; min-width: 120px;">Size / Spesifikasi</th>
-                            <th style="padding: 12px 10px; width: 85px;">RAPBS</th>
-                            <th style="padding: 12px 10px; width: 90px;">Satuan</th>
-                            <th style="padding: 12px 10px; width: 100px; text-align: center;">Posisi Stok</th>
+                            <th style="padding: 12px 10px; min-width: 120px;">Size / Spesifikasi *</th>
+                            <th style="padding: 12px 10px; width: 85px;">RAPBS *</th>
+                            <th style="padding: 12px 10px; width: 90px;">Satuan *</th>
+                            <th style="padding: 12px 10px; width: 100px; text-align: center;">Posisi Stok *</th>
                             <th style="padding: 12px 10px; width: 80px; text-align: center;">ORDER *</th>
-                            <th style="padding: 12px 10px; min-width: 130px;">Waktu Pengadaan</th>
-                            <th style="padding: 12px 10px; min-width: 150px;">Beban/Sub Unit</th>
-                            <th style="padding: 12px 10px; min-width: 150px;">Kategori / Tipe</th>
-                            <th style="padding: 12px 10px; min-width: 160px;">Foto Referensi</th>
+                            <th style="padding: 12px 10px; min-width: 145px;">Waktu Pengadaan *</th>
+                            <th style="padding: 12px 10px; min-width: 150px;">Beban/Sub Unit *</th>
+                            <th style="padding: 12px 10px; min-width: 150px;">Kategori / Tipe *</th>
+                            <th style="padding: 12px 10px; min-width: 160px;">Foto Referensi *</th>
                             <th style="padding: 12px 10px; width: 40px; text-align: center;">Hapus</th>
                         </tr>
                     </thead>
@@ -170,36 +186,36 @@ $initialUnitId = (int)($unit['id'] ?? 2);
                                 <input type="text" name="description[0]" class="form-control item-desc-input" placeholder="Nama item / merk *" required style="font-size: 13px;">
                             </td>
                             <td style="padding: 10px 6px;">
-                                <input type="text" name="specs[0]" class="form-control" placeholder="Size / Spek" style="font-size: 13px;">
+                                <input type="text" name="specs[0]" class="form-control" placeholder="Size / Spek *" required style="font-size: 13px;">
                             </td>
                             <td style="padding: 10px 6px;">
-                                <select name="rapbs[0]" class="form-control" style="font-size: 12px; padding: 6px 4px;">
+                                <select name="rapbs[0]" class="form-control" required style="font-size: 12px; padding: 6px 4px;">
                                     <option value="YA" selected>YA</option>
                                     <option value="TIDAK">TIDAK</option>
                                 </select>
                             </td>
                             <td style="padding: 10px 6px;">
-                                <input type="text" name="unit_of_measure[0]" class="form-control" value="unit" placeholder="unit/pcs" style="font-size: 12px;">
+                                <input type="text" name="unit_of_measure[0]" class="form-control" value="unit" placeholder="unit/pcs *" required style="font-size: 12px;">
                             </td>
                             <td style="padding: 10px 6px;">
-                                <input type="number" name="stock_position[0]" class="form-control stock-pos-input" value="0" min="0" style="font-size: 12px; text-align: center; font-weight: 700;">
+                                <input type="number" name="stock_position[0]" class="form-control stock-pos-input" value="0" min="0" required style="font-size: 12px; text-align: center; font-weight: 700;">
                                 <div class="stock-info-label" style="font-size: 10px; color: #0d9488; text-align: center; margin-top: 3px; font-weight: 600;"></div>
                             </td>
                             <td style="padding: 10px 6px;">
                                 <input type="number" name="quantity_ordered[0]" class="form-control" value="1" min="1" required style="font-size: 13px; font-weight: 700; text-align: center;">
                             </td>
                             <td style="padding: 10px 6px;">
-                                <input type="text" name="procurement_time[0]" class="form-control" value="<?= date('d F Y', strtotime('+14 days')) ?>" placeholder="21 August 2026" style="font-size: 12px;">
+                                <input type="date" name="procurement_time[0]" class="form-control" value="<?= date('Y-m-d', strtotime('+14 days')) ?>" required style="font-size: 12px;">
                             </td>
                             <td style="padding: 10px 6px;">
-                                <select name="cost_burden_unit[0]" class="form-control cost-burden-select" onchange="onCostBurdenChange(this)" style="font-size: 12px; padding: 6px 4px;">
+                                <select name="cost_burden_unit[0]" class="form-control cost-burden-select" onchange="onCostBurdenChange(this)" required style="font-size: 12px; padding: 6px 4px;">
                                     <!-- Opsi beban/sub unit terisi otomatis -->
                                 </select>
                                 <input type="text" name="custom_cost_burden[0]" class="form-control custom-cost-burden-input" placeholder="Ketik sub unit..." style="display: none; font-size: 12px; margin-top: 4px;">
                             </td>
                             <td style="padding: 10px 6px;">
-                                <select name="item_category_id[0]" class="form-control" style="font-size: 12px; margin-bottom: 4px;">
-                                    <option value="">-- Kategori --</option>
+                                <select name="item_category_id[0]" class="form-control" required style="font-size: 12px; margin-bottom: 4px;">
+                                    <option value="">-- Kategori * --</option>
                                     <?php foreach ($categories as $cat): ?>
                                         <option value="<?= $cat['id'] ?>"><?= SecurityHelper::escape($cat['name']) ?></option>
                                     <?php endforeach; ?>
@@ -210,7 +226,7 @@ $initialUnitId = (int)($unit['id'] ?? 2);
                                 </label>
                             </td>
                             <td style="padding: 10px 6px;">
-                                <input type="file" name="item_photo[0]" class="form-control" accept="image/*" style="font-size: 11px; padding: 4px 6px;">
+                                <input type="file" name="item_photo[0]" class="form-control" accept="image/*" required style="font-size: 11px; padding: 4px 6px;">
                             </td>
                             <td style="text-align: center; padding: 10px 4px;">
                                 <button type="button" class="btn btn-sm btn-outline text-danger" onclick="removeRow(this)" title="Hapus baris">
@@ -228,9 +244,9 @@ $initialUnitId = (int)($unit['id'] ?? 2);
     <div class="card" style="margin-bottom: 24px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; border-radius: 12px;">
         <div class="card-body" style="padding: 20px;">
             <label class="form-label" style="font-weight: 700; font-size: 13px; color: #0f172a; margin-bottom: 6px; display: block;">
-                Catatan khusus jika ada :
+                Catatan khusus / keterangan tambahan <span class="text-danger">*</span>
             </label>
-            <textarea name="special_notes" class="form-control" rows="3" placeholder="Tuliskan catatan urgensi, merk tertentu, atau ketentuan instalasi khusus..."></textarea>
+            <textarea name="special_notes" class="form-control" rows="3" placeholder="Tuliskan catatan urgensi, merk tertentu, kondisi barang, atau ketentuan instalasi khusus (wajib diisi)..." required></textarea>
         </div>
         <div class="card-footer" style="background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div style="font-size: 12px; color: #64748b;">
@@ -452,35 +468,35 @@ function addItemRow() {
             <input type="text" name="description[${rowIndex}]" class="form-control item-desc-input" placeholder="Nama item / merk *" required style="font-size: 13px;">
         </td>
         <td style="padding: 10px 6px;">
-            <input type="text" name="specs[${rowIndex}]" class="form-control" placeholder="Size / Spek" style="font-size: 13px;">
+            <input type="text" name="specs[${rowIndex}]" class="form-control" placeholder="Size / Spek *" required style="font-size: 13px;">
         </td>
         <td style="padding: 10px 6px;">
-            <select name="rapbs[${rowIndex}]" class="form-control" style="font-size: 12px; padding: 6px 4px;">
+            <select name="rapbs[${rowIndex}]" class="form-control" required style="font-size: 12px; padding: 6px 4px;">
                 <option value="YA" selected>YA</option>
                 <option value="TIDAK">TIDAK</option>
             </select>
         </td>
         <td style="padding: 10px 6px;">
-            <input type="text" name="unit_of_measure[${rowIndex}]" class="form-control" value="unit" placeholder="unit/pcs" style="font-size: 12px;">
+            <input type="text" name="unit_of_measure[${rowIndex}]" class="form-control" value="unit" placeholder="unit/pcs *" required style="font-size: 12px;">
         </td>
         <td style="padding: 10px 6px;">
-            <input type="number" name="stock_position[${rowIndex}]" class="form-control stock-pos-input" value="0" min="0" style="font-size: 12px; text-align: center; font-weight: 700;">
+            <input type="number" name="stock_position[${rowIndex}]" class="form-control stock-pos-input" value="0" min="0" required style="font-size: 12px; text-align: center; font-weight: 700;">
             <div class="stock-info-label" style="font-size: 10px; color: #0d9488; text-align: center; margin-top: 3px; font-weight: 600;"></div>
         </td>
         <td style="padding: 10px 6px;">
             <input type="number" name="quantity_ordered[${rowIndex}]" class="form-control" value="1" min="1" required style="font-size: 13px; font-weight: 700; text-align: center;">
         </td>
         <td style="padding: 10px 6px;">
-            <input type="text" name="procurement_time[${rowIndex}]" class="form-control" value="<?= date('d F Y', strtotime('+14 days')) ?>" style="font-size: 12px;">
+            <input type="date" name="procurement_time[${rowIndex}]" class="form-control" value="<?= date('Y-m-d', strtotime('+14 days')) ?>" required style="font-size: 12px;">
         </td>
         <td style="padding: 10px 6px;">
-            <select name="cost_burden_unit[${rowIndex}]" class="form-control cost-burden-select" onchange="onCostBurdenChange(this)" style="font-size: 12px; padding: 6px 4px;">
+            <select name="cost_burden_unit[${rowIndex}]" class="form-control cost-burden-select" onchange="onCostBurdenChange(this)" required style="font-size: 12px; padding: 6px 4px;">
                 ${costBurdenOptions}
             </select>
             <input type="text" name="custom_cost_burden[${rowIndex}]" class="form-control custom-cost-burden-input" placeholder="Ketik sub unit..." style="display: none; font-size: 12px; margin-top: 4px;">
         </td>
         <td style="padding: 10px 6px;">
-            <select name="item_category_id[${rowIndex}]" class="form-control" style="font-size: 12px; margin-bottom: 4px;">
+            <select name="item_category_id[${rowIndex}]" class="form-control" required style="font-size: 12px; margin-bottom: 4px;">
                 ${categoryOptionsHtml}
             </select>
             <label style="font-size: 11px; display: flex; align-items: center; gap: 4px; color: #475569; cursor: pointer;">
@@ -489,7 +505,7 @@ function addItemRow() {
             </label>
         </td>
         <td style="padding: 10px 6px;">
-            <input type="file" name="item_photo[${rowIndex}]" class="form-control" accept="image/*" style="font-size: 11px; padding: 4px 6px;">
+            <input type="file" name="item_photo[${rowIndex}]" class="form-control" accept="image/*" required style="font-size: 11px; padding: 4px 6px;">
         </td>
         <td style="text-align: center; padding: 10px 4px;">
             <button type="button" class="btn btn-sm btn-outline text-danger" onclick="removeRow(this)" title="Hapus baris">

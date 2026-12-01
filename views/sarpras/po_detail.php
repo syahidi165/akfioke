@@ -1,10 +1,16 @@
 <?php
 // views/sarpras/po_detail.php
 use Core\SecurityHelper;
+use App\Controllers\SarprasController;
 
 $role = $access['activeRole'];
 $status = $po['status'];
 $needsContractor = (int)$po['needs_contractor'];
+$poCategory = $po['po_category'] ?? 'Perawatan';
+$revisions = $revisions ?? [];
+$deputiCcList = $deputiCcList ?? [];
+$categories = $categories ?? [];
+$canRevise = in_array($role, ['direktur_pengadaan', 'operator_yayasan'], true) && !in_array($status, ['Selesai', 'Ditolak'], true);
 ?>
 
 <div class="page-header" style="margin-bottom: 24px;">
@@ -15,6 +21,14 @@ $needsContractor = (int)$po['needs_contractor'];
                     <i class="fa-solid fa-file-invoice" style="color: #0f766e; margin-right: 8px;"></i>
                     PO: <?= SecurityHelper::escape($po['po_number']) ?>
                 </h1>
+                <span class="badge" style="background: <?= ($poCategory === 'Peremajaan') ? '#ede9fe' : '#e0f2fe' ?>; color: <?= ($poCategory === 'Peremajaan') ? '#5b21b6' : '#0369a1' ?>; border: 1px solid <?= ($poCategory === 'Peremajaan') ? '#ddd6fe' : '#bae6fd' ?>; font-size: 13px; font-weight: 700; padding: 4px 10px;">
+                    <i class="fa-solid fa-tag me-1"></i> <?= SecurityHelper::escape($poCategory) ?>
+                </span>
+                <?php if (!empty($revisions)): ?>
+                    <span class="badge" style="background: #fef3c7; color: #92400e; border: 1px solid #fde68a; font-size: 12px; font-weight: 700; padding: 4px 10px;">
+                        <i class="fa-solid fa-pen-to-square me-1"></i> Dikoreksi Pengadaan (<?= count($revisions) ?>x)
+                    </span>
+                <?php endif; ?>
                 <?php if ($status === 'Menunggu_Kepsek'): ?>
                     <span class="badge badge-warning" style="font-size: 13px; font-weight: 700; padding: 4px 10px;">
                         <i class="fa-solid fa-hourglass-start me-1"></i> Menunggu Kepala Sekolah
@@ -42,10 +56,18 @@ $needsContractor = (int)$po['needs_contractor'];
                 <?php endif; ?>
             </div>
             <div class="page-subtitle" style="color: #64748b; font-size: 13px; margin-top: 4px;">
-                Unit: <strong><?= SecurityHelper::escape($po['unit_name']) ?></strong> | Tanggal Pengajuan: <strong><?= date('d F Y', strtotime($po['request_date'])) ?></strong> | Oleh: <strong><?= SecurityHelper::escape($po['requested_by_name']) ?></strong>
+                Unit: <strong><?= SecurityHelper::escape($po['unit_name']) ?></strong> | Tanggal Pengajuan: <strong><?= SecurityHelper::formatTanggalIndo($po['request_date']) ?></strong> | Oleh: <strong><?= SecurityHelper::escape($po['requested_by_name']) ?></strong>
+                <?php if (!empty($deputiCcList)): ?>
+                    <br><span style="color: #0f766e;"><i class="fa-solid fa-share-nodes me-1"></i> Tembusan (CC): <strong>Deputi Pendidikan (<?= SecurityHelper::escape(implode(', ', array_column($deputiCcList, 'nama'))) ?>)</strong></span>
+                <?php endif; ?>
             </div>
         </div>
-        <div style="display: flex; gap: 8px;">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <?php if ($canRevise): ?>
+                <button type="button" class="btn btn-warning" onclick="var el = document.getElementById('poReviseCard'); el.style.display = (el.style.display === 'none' ? 'block' : 'none'); el.scrollIntoView({behavior: 'smooth'});" style="display: inline-flex; align-items: center; gap: 6px; font-weight: 700;">
+                    <i class="fa-solid fa-pen-to-square"></i> Koreksi PO
+                </button>
+            <?php endif; ?>
             <a href="<?= $baseUrl ?>/sarpras/po" class="btn btn-outline" style="display: inline-flex; align-items: center; gap: 6px;">
                 <i class="fa-solid fa-arrow-left"></i> Kembali
             </a>
@@ -156,6 +178,196 @@ $needsContractor = (int)$po['needs_contractor'];
 </div>
 
 <!-- APPROVAL ACTION BOXES (BERDASARKAN ROLE & STATUS) -->
+<?php if ($canRevise): ?>
+    <div id="poReviseCard" class="card" style="display: none; border: 2px solid #d97706; border-radius: 12px; margin-bottom: 24px; box-shadow: 0 4px 12px rgba(217, 119, 6, 0.15);">
+        <div class="card-header" style="background: #fffbeb; padding: 16px 20px; border-bottom: 1px solid #fde68a; display: flex; justify-content: space-between; align-items: center;">
+            <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: #92400e; display: flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-pen-to-square"></i> Koreksi PO oleh Direktur Pengadaan
+            </h3>
+            <button type="button" onclick="document.getElementById('poReviseCard').style.display='none'" style="background: none; border: none; font-size: 20px; cursor: pointer; color: #92400e;">&times;</button>
+        </div>
+        <div class="card-body" style="padding: 20px;">
+            <div style="background: #fef3c7; border: 1px solid #fde68a; border-radius: 8px; padding: 12px 14px; margin-bottom: 16px; font-size: 12.5px; color: #78350f;">
+                <i class="fa-solid fa-circle-info me-1"></i> Setiap perubahan yang Anda simpan akan otomatis dicatat (nilai sebelum &rarr; sesudah) beserta catatan koreksi Anda, dan dikirimkan sebagai notifikasi ke <strong>Sarpras Unit</strong>, <strong>Kepala Sekolah</strong>, serta <strong>CC Deputi Pendidikan</strong>.
+            </div>
+            <form method="POST" action="<?= $baseUrl ?>/sarpras/po/revise">
+                <?= $csrfField ?>
+                <input type="hidden" name="po_id" value="<?= $po['id'] ?>">
+
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px;">
+                    <div>
+                        <label class="form-label" style="font-weight: 600; font-size: 12px;">Kategori Dokumen PO</label>
+                        <select name="po_category" class="form-control" required>
+                            <option value="Perawatan" <?= ($poCategory === 'Perawatan') ? 'selected' : '' ?>>Perawatan</option>
+                            <option value="Peremajaan" <?= ($poCategory === 'Peremajaan') ? 'selected' : '' ?>>Peremajaan</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label" style="font-weight: 600; font-size: 12px;">Tanggal Delivery</label>
+                        <input type="date" name="delivery_date" class="form-control" value="<?= SecurityHelper::escape($po['delivery_date'] ?? '') ?>">
+                    </div>
+                    <div>
+                        <label class="form-label" style="font-weight: 600; font-size: 12px;">Lokasi Delivery</label>
+                        <input type="text" name="delivery_location" class="form-control" value="<?= SecurityHelper::escape($po['delivery_location']) ?>" required>
+                    </div>
+                    <div style="display: flex; align-items: flex-end; padding-bottom: 6px;">
+                        <label style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; color: #92400e; cursor: pointer;">
+                            <input type="checkbox" name="needs_contractor" value="1" <?= $needsContractor ? 'checked' : '' ?>>
+                            Butuh Kontraktor / Pengerjaan Lanjutan
+                        </label>
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
+                    <div>
+                        <label class="form-label" style="font-weight: 600; font-size: 12px;">Alasan Permintaan</label>
+                        <input type="text" name="reason" class="form-control" value="<?= SecurityHelper::escape($po['reason']) ?>" required>
+                    </div>
+                    <div>
+                        <label class="form-label" style="font-weight: 600; font-size: 12px;">Catatan Khusus PO</label>
+                        <input type="text" name="special_notes" class="form-control" value="<?= SecurityHelper::escape($po['special_notes'] ?? '') ?>">
+                    </div>
+                </div>
+
+                <div class="table-responsive" style="margin-bottom: 14px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                    <table class="table" style="width: 100%; margin: 0; font-size: 12px;">
+                        <thead>
+                            <tr style="background: #f8fafc; color: #334155;">
+                                <th style="padding: 8px;">#</th>
+                                <th style="padding: 8px; min-width: 160px;">Deskripsi Item</th>
+                                <th style="padding: 8px; min-width: 130px;">Spesifikasi</th>
+                                <th style="padding: 8px; width: 75px;">RAPBS</th>
+                                <th style="padding: 8px; width: 75px;">Satuan</th>
+                                <th style="padding: 8px; width: 75px;">Order</th>
+                                <th style="padding: 8px; min-width: 135px;">Waktu Pengadaan</th>
+                                <th style="padding: 8px; min-width: 130px;">Beban/Sub Unit</th>
+                                <th style="padding: 8px; min-width: 120px;">Kategori & Tipe</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($items as $it): ?>
+                                <?php
+                                    $pTimeVal = trim((string)($it['procurement_time'] ?? ''));
+                                    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $pTimeVal)) {
+                                        $ts = strtotime($pTimeVal);
+                                        $pTimeVal = $ts ? date('Y-m-d', $ts) : '';
+                                    }
+                                ?>
+                                <tr>
+                                    <td style="padding: 6px 8px; font-weight: 700;">
+                                        <?= (int)$it['item_no'] ?>
+                                        <input type="hidden" name="item_id[]" value="<?= (int)$it['id'] ?>">
+                                    </td>
+                                    <td style="padding: 6px;">
+                                        <input type="text" name="item_description[]" class="form-control" value="<?= SecurityHelper::escape($it['description']) ?>" required style="font-size: 12px;">
+                                    </td>
+                                    <td style="padding: 6px;">
+                                        <input type="text" name="item_specs[]" class="form-control" value="<?= SecurityHelper::escape($it['specs'] ?? '') ?>" style="font-size: 12px;">
+                                    </td>
+                                    <td style="padding: 6px;">
+                                        <select name="item_rapbs[]" class="form-control" style="font-size: 12px;">
+                                            <option value="YA" <?= ($it['rapbs'] === 'YA') ? 'selected' : '' ?>>YA</option>
+                                            <option value="TIDAK" <?= ($it['rapbs'] === 'TIDAK') ? 'selected' : '' ?>>TIDAK</option>
+                                        </select>
+                                    </td>
+                                    <td style="padding: 6px;">
+                                        <input type="text" name="item_uom[]" class="form-control" value="<?= SecurityHelper::escape($it['unit_of_measure']) ?>" style="font-size: 12px;">
+                                    </td>
+                                    <td style="padding: 6px;">
+                                        <input type="number" name="item_qty[]" class="form-control" value="<?= (int)$it['quantity_ordered'] ?>" min="1" required style="font-size: 12px; text-align: center; font-weight: 700;">
+                                    </td>
+                                    <td style="padding: 6px;">
+                                        <input type="date" name="item_procurement_time[]" class="form-control" value="<?= SecurityHelper::escape($pTimeVal) ?>" style="font-size: 12px;">
+                                    </td>
+                                    <td style="padding: 6px;">
+                                        <input type="text" name="item_cost_burden[]" class="form-control" value="<?= SecurityHelper::escape($it['cost_burden_unit'] ?? '') ?>" style="font-size: 12px;">
+                                    </td>
+                                    <td style="padding: 6px;">
+                                        <select name="item_category_id[]" class="form-control" style="font-size: 11px; margin-bottom: 4px;">
+                                            <option value="">-- Kategori --</option>
+                                            <?php foreach ($categories as $cat): ?>
+                                                <option value="<?= $cat['id'] ?>" <?= ((int)$it['category_id'] === (int)$cat['id']) ? 'selected' : '' ?>><?= SecurityHelper::escape($cat['name']) ?></option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                        <label style="font-size: 11px; display: flex; align-items: center; gap: 4px; color: #475569;">
+                                            <input type="checkbox" name="item_is_consumable[<?= (int)$it['id'] ?>]" value="1" <?= !empty($it['is_consumable']) ? 'checked' : '' ?>>
+                                            ATK
+                                        </label>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="form-group" style="margin-bottom: 14px;">
+                    <label class="form-label" style="font-weight: 700; font-size: 13px; color: #92400e;">
+                        Catatan Koreksi Direktur Pengadaan <span class="text-danger">*</span>
+                    </label>
+                    <textarea name="revision_notes" class="form-control" rows="2" placeholder="Jelaskan item/spesifikasi/jumlah/tanggal apa yang dikoreksi dan alasannya..." required></textarea>
+                </div>
+
+                <div style="display: flex; justify-content: flex-end; gap: 8px;">
+                    <button type="button" class="btn btn-outline" onclick="document.getElementById('poReviseCard').style.display='none'">Batal</button>
+                    <button type="submit" class="btn btn-warning" style="font-weight: 700;">
+                        <i class="fa-solid fa-floppy-disk me-1"></i> Simpan Koreksi &amp; Kirim Catatan ke Sarpras/KS
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+<?php endif; ?>
+
+<?php if (!empty($revisions)): ?>
+    <div class="card" style="border: 1px solid #fcd34d; background: #fffbeb; border-radius: 12px; margin-bottom: 24px;">
+        <div class="card-header" style="background: #fef3c7; border-bottom: 1px solid #fde68a; padding: 14px 20px;">
+            <h3 style="margin: 0; font-size: 15px; font-weight: 800; color: #92400e; display: flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-clock-rotate-left"></i> Riwayat &amp; Catatan Koreksi Direktur Pengadaan (<?= count($revisions) ?> Kali Koreksi)
+            </h3>
+        </div>
+        <div class="card-body" style="padding: 16px 20px;">
+            <?php foreach ($revisions as $rev): ?>
+                <div style="background: #ffffff; border: 1px solid #fde68a; border-radius: 8px; padding: 14px; margin-bottom: 12px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+                        <div style="font-weight: 700; color: #0f172a; font-size: 13px;">
+                            <i class="fa-solid fa-user-pen text-warning me-1"></i> <?= SecurityHelper::escape($rev['revised_by_name']) ?>
+                        </div>
+                        <div style="font-size: 12px; color: #64748b;">
+                            <i class="fa-solid fa-clock me-1"></i> <?= date('d/m/Y H:i', strtotime($rev['created_at'])) ?> WIB
+                        </div>
+                    </div>
+                    <div style="background: #fffbeb; border-left: 3px solid #f59e0b; padding: 8px 12px; font-size: 13px; color: #78350f; margin-bottom: 10px;">
+                        <strong>Catatan Koreksi:</strong> <?= nl2br(SecurityHelper::escape($rev['revision_notes'])) ?>
+                    </div>
+                    <?php if (!empty($rev['changes'])): ?>
+                        <div class="table-responsive">
+                            <table class="table" style="width: 100%; margin: 0; font-size: 12px;">
+                                <thead>
+                                    <tr style="background: #f8fafc; color: #475569;">
+                                        <th style="padding: 6px 10px;">Kolom / Item Dikoreksi</th>
+                                        <th style="padding: 6px 10px;">Nilai Sebelumnya</th>
+                                        <th style="padding: 6px 10px;">Nilai Setelah Koreksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($rev['changes'] as $chg): ?>
+                                        <tr>
+                                            <td style="padding: 6px 10px; font-weight: 600; color: #334155;"><?= SecurityHelper::escape($chg['label'] ?? $chg['field'] ?? '-') ?></td>
+                                            <td style="padding: 6px 10px; color: #991b1b; text-decoration: line-through;"><?= SecurityHelper::escape($chg['old'] ?? '-') ?></td>
+                                            <td style="padding: 6px 10px; color: #166534; font-weight: 700;"><?= SecurityHelper::escape($chg['new'] ?? '-') ?></td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php else: ?>
+                        <div style="font-size: 12px; color: #64748b; font-style: italic;">Tidak ada perubahan kolom data (hanya catatan koreksi).</div>
+                    <?php endif; ?>
+                </div>
+            <?php endforeach; ?>
+        </div>
+    </div>
+<?php endif; ?>
 <?php if ($status === 'Menunggu_Kepsek' && in_array($role, ['kepala_sekolah', 'operator_yayasan'], true)): ?>
     <div class="card" style="border: 2px solid #f59e0b; border-radius: 12px; margin-bottom: 24px; box-shadow: 0 4px 12px rgba(245, 158, 11, 0.15);">
         <div class="card-header" style="background: #fef3c7; padding: 16px 20px; border-bottom: 1px solid #fde68a;">
@@ -442,7 +654,7 @@ $canRealize = ($status === 'Disetujui') && (
                                     <?= (int)$item['quantity_ordered'] ?>
                                 </td>
                                 <td style="padding: 12px 14px; color: #475569; font-size: 12px;">
-                                    <?= SecurityHelper::escape($item['procurement_time'] ?: '-') ?>
+                                    <?= SecurityHelper::escape(SarprasController::formatProcurementDate($item['procurement_time'] ?? '')) ?>
                                 </td>
                                 <td style="padding: 12px 14px; color: #475569; font-size: 12px;">
                                     <?= SecurityHelper::escape($item['cost_burden_unit'] ?: '-') ?>

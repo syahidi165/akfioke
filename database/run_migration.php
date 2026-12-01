@@ -275,4 +275,12 @@ try {
     echo "[SKIP] Migrasi arsip eskalasi: " . $e->getMessage() . "\n";
 }
 
+// 17. Migrasi Pembaruan PO Sarpras (Kategori Perawatan/Peremajaan & Riwayat Koreksi Direktur Pengadaan)
+try {
+    require_once __DIR__ . '/migrate_po_enhancements.php';
+    echo "[OK] Migrasi pembaruan PO Sarpras selesai.\n";
+} catch (\Throwable $e) {
+    echo "[SKIP] Migrasi pembaruan PO Sarpras: " . $e->getMessage() . "\n";
+}
+
 echo "=== MIGRASI SELESAI DENGAN SUKSES! ===\n";

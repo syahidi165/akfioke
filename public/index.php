@@ -421,6 +421,7 @@ Router::post('/sarpras/po/save', [SarprasController::class, 'poSave']);
 Router::get('/sarpras/po/detail/:id', [SarprasController::class, 'poDetail']);
 Router::post('/sarpras/po/approve-kepsek', [SarprasController::class, 'poApproveKepsek']);
 Router::post('/sarpras/po/approve-pengadaan', [SarprasController::class, 'poApprovePengadaan']);
+Router::post('/sarpras/po/revise', [SarprasController::class, 'poRevise']);
 Router::post('/sarpras/po/approve-sarpras-dir', [SarprasController::class, 'poApproveSarprasDir']);
 Router::post('/sarpras/po/reject', [SarprasController::class, 'poReject']);
 Router::post('/sarpras/po/realize', [SarprasController::class, 'poRealize']);

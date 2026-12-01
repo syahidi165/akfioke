@@ -32,6 +32,13 @@ $role = $access['activeRole'];
     </div>
 </div>
 
+<?php if ($role === 'deputi_pendidikan'): ?>
+    <div style="background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; font-size: 13px; color: #0f766e; display: flex; align-items: center; gap: 10px;">
+        <i class="fa-solid fa-eye" style="font-size: 16px;"></i>
+        <span><strong>Mode CC / Monitoring Deputi Pendidikan:</strong> Anda menerima tembusan (CC) seluruh pengajuan PO dari unit sekolah binaan Anda secara <em>read-only</em>, termasuk riwayat koreksi Direktur Pengadaan.</span>
+    </div>
+<?php endif; ?>
+
 <!-- FILTER CARD -->
 <div class="card" style="margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; border-radius: 10px;">
     <div class="card-body" style="padding: 16px 20px;">
@@ -49,6 +56,15 @@ $role = $access['activeRole'];
                     </select>
                 </div>
             <?php endif; ?>
+
+            <div style="flex: 1; min-width: 170px;">
+                <label class="form-label" style="font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 4px; display: block;">Kategori Dokumen</label>
+                <select name="po_category" class="form-control" onchange="this.form.submit()">
+                    <option value="">Semua Kategori</option>
+                    <option value="Perawatan" <?= (($categoryFilter ?? '') === 'Perawatan') ? 'selected' : '' ?>>Perawatan</option>
+                    <option value="Peremajaan" <?= (($categoryFilter ?? '') === 'Peremajaan') ? 'selected' : '' ?>>Peremajaan</option>
+                </select>
+            </div>
 
             <div style="flex: 1; min-width: 180px;">
                 <label class="form-label" style="font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 4px; display: block;">Status Persetujuan</label>
@@ -81,6 +97,7 @@ $role = $access['activeRole'];
                     <tr style="background: #f1f5f9; color: #475569; font-size: 12px; text-transform: uppercase;">
                         <th style="padding: 12px 18px;">No</th>
                         <th style="padding: 12px 18px;">No. Referensi PO</th>
+                        <th style="padding: 12px 18px;">Kategori</th>
                         <th style="padding: 12px 18px;">Tgl Pengajuan</th>
                         <th style="padding: 12px 18px;">Unit Sekolah</th>
                         <th style="padding: 12px 18px;">Alasan Permintaan</th>
@@ -93,13 +110,17 @@ $role = $access['activeRole'];
                 <tbody>
                     <?php if (empty($orders)): ?>
                         <tr>
-                            <td colspan="9" style="text-align: center; padding: 36px; color: #64748b;">
+                            <td colspan="10" style="text-align: center; padding: 36px; color: #64748b;">
                                 <div style="font-size: 15px; font-weight: 700; color: #334155;">Belum ada Formulir Permintaan Barang (PO)</div>
                                 <div style="font-size: 13px; margin-top: 4px;">Sarpras dapat membuat pengajuan barang baru melalui tombol <strong>Buat Formulir PO Baru</strong>.</div>
                             </td>
                         </tr>
                     <?php else: ?>
                         <?php $no = 1; foreach ($orders as $o): ?>
+                            <?php
+                                $poCat = $o['po_category'] ?? 'Perawatan';
+                                $revCount = (int)($o['revision_count'] ?? 0);
+                            ?>
                             <tr style="border-bottom: 1px solid #f1f5f9;">
                                 <td style="padding: 12px 18px; font-weight: 600; color: #64748b;"><?= $no++ ?></td>
                                 <td style="padding: 12px 18px;">
@@ -107,6 +128,22 @@ $role = $access['activeRole'];
                                         <?= SecurityHelper::escape($o['po_number']) ?>
                                     </div>
                                     <div style="font-size: 11px; color: #64748b;">Oleh: <?= SecurityHelper::escape($o['requested_by_name']) ?></div>
+                                    <?php if ($revCount > 0): ?>
+                                        <span class="badge" style="background: #fef3c7; color: #92400e; border: 1px solid #fde68a; font-size: 10px; margin-top: 3px;">
+                                            <i class="fa-solid fa-pen-to-square me-1"></i> Dikoreksi Pengadaan (<?= $revCount ?>x)
+                                        </span>
+                                    <?php endif; ?>
+                                </td>
+                                <td style="padding: 12px 18px;">
+                                    <?php if ($poCat === 'Peremajaan'): ?>
+                                        <span class="badge" style="background: #ede9fe; color: #5b21b6; border: 1px solid #ddd6fe; font-size: 11px; font-weight: 700;">
+                                            Peremajaan
+                                        </span>
+                                    <?php else: ?>
+                                        <span class="badge" style="background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; font-size: 11px; font-weight: 700;">
+                                            Perawatan
+                                        </span>
+                                    <?php endif; ?>
                                 </td>
                                 <td style="padding: 12px 18px; color: #475569; font-size: 13px;">
                                     <?= date('d/m/Y', strtotime($o['request_date'])) ?>

@@ -7,6 +7,7 @@ use Core\Auth;
 use Core\Database;
 use Core\AuditLog;
 use Core\ExportHelper;
+use Core\Notification;
 use Core\SecurityHelper;
 use Core\Uploader;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -16,6 +17,143 @@ use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 
 class SarprasController extends Controller {
+
+    private static bool $poSchemaChecked = false;
+
+    /**
+     * Guard defensif idempoten untuk memastikan kolom & tabel pembaruan PO tersedia.
+     */
+    private function ensurePoEnhancementSchema(): void {
+        if (self::$poSchemaChecked) {
+            return;
+        }
+        self::$poSchemaChecked = true;
+        try {
+            $poCols = [
+                'po_category'             => "VARCHAR(50) NOT NULL DEFAULT 'Perawatan' AFTER `request_date`",
+                'last_revised_at'         => "DATETIME NULL DEFAULT NULL AFTER `updated_at`",
+                'last_revised_by_user_id' => "INT(11) NULL DEFAULT NULL AFTER `last_revised_at`",
+                'last_revised_by_name'    => "VARCHAR(150) NULL DEFAULT NULL AFTER `last_revised_by_user_id`",
+                'revision_count'          => "INT(11) NOT NULL DEFAULT 0 AFTER `last_revised_by_name`",
+            ];
+            foreach ($poCols as $col => $def) {
+                $exists = Database::fetch(
+                    "SELECT COUNT(*) as c FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'purchase_orders' AND COLUMN_NAME = ?",
+                    [$col]
+                );
+                if ((int)($exists['c'] ?? 0) === 0) {
+                    Database::execute("ALTER TABLE `purchase_orders` ADD COLUMN `{$col}` {$def}");
+                }
+            }
+            Database::execute(
+                "CREATE TABLE IF NOT EXISTS `purchase_order_revisions` (
+                    `id` INT(11) NOT NULL AUTO_INCREMENT,
+                    `po_id` INT(11) NOT NULL,
+                    `revised_by_user_id` INT(11) NOT NULL,
+                    `revised_by_name` VARCHAR(150) NOT NULL,
+                    `revision_notes` TEXT NOT NULL,
+                    `changes_json` LONGTEXT NULL,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (`id`),
+                    KEY `idx_po_rev_po_id` (`po_id`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;"
+            );
+        } catch (\Throwable $e) {
+            // Abaikan jika user DB tidak memiliki privilege DDL di runtime
+        }
+    }
+
+    /**
+     * Format tanggal waktu pengadaan ke format Indonesia bila berformat YYYY-MM-DD,
+     * dengan fallback aman untuk data lama yang masih berupa teks bebas.
+     */
+    public static function formatProcurementDate(?string $val): string {
+        $val = trim((string)$val);
+        if ($val === '') {
+            return '-';
+        }
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $val)) {
+            return SecurityHelper::formatTanggalIndo($val);
+        }
+        return $val;
+    }
+
+    /**
+     * Ambil daftar Deputi Pendidikan yang membina unit tertentu.
+     */
+    private function getUnitDeputis(int $unitId): array {
+        if ($unitId <= 0) {
+            return [];
+        }
+        try {
+            return Database::fetchAll(
+                "SELECT u.id, COALESCE(e.nama, u.name) as nama
+                 FROM deputi_units du
+                 JOIN users u ON du.user_id = u.id
+                 LEFT JOIN employees e ON e.user_id = u.id
+                 WHERE du.unit_id = ? AND u.is_active = 1
+                 ORDER BY u.id ASC",
+                [$unitId]
+            );
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    /**
+     * Kirim notifikasi CC otomatis ke Deputi Pendidikan pembina unit pada setiap tahap PO.
+     */
+    private function notifyDeputiPoCc(int $unitId, int $poId, string $poNumber, string $stageTitle, string $message, string $type = 'info'): void {
+        $deputis = $this->getUnitDeputis($unitId);
+        $currentUserId = (int)Auth::id();
+        $url = '/sarpras/po/detail/' . $poId;
+        foreach ($deputis as $dep) {
+            $depId = (int)($dep['id'] ?? 0);
+            if ($depId > 0 && $depId !== $currentUserId) {
+                Notification::send(
+                    $depId,
+                    "[CC PO Unit] {$stageTitle} ({$poNumber})",
+                    $message,
+                    $type,
+                    $url
+                );
+            }
+        }
+    }
+
+    /**
+     * Kirim notifikasi ke Sarpras & Kepala Sekolah unit terkait (misal saat PO dikoreksi Direktur Pengadaan).
+     */
+    private function notifyUnitSarprasAndKepsek(int $unitId, int $poId, string $title, string $message, string $type = 'warning', ?int $createdByUserId = null): void {
+        try {
+            $recipients = Database::fetchAll(
+                "SELECT DISTINCT u.id
+                 FROM users u
+                 JOIN user_roles ur ON u.id = ur.user_id
+                 JOIN roles r ON ur.role_id = r.id
+                 WHERE r.name IN ('sarpras', 'kepala_sekolah')
+                   AND u.is_active = 1
+                   AND COALESCE(ur.unit_id, u.unit_id) = ?",
+                [$unitId]
+            );
+            $notifiedIds = [];
+            $currentUserId = (int)Auth::id();
+            $url = '/sarpras/po/detail/' . $poId;
+            foreach ($recipients as $rec) {
+                $uid = (int)($rec['id'] ?? 0);
+                if ($uid > 0 && $uid !== $currentUserId && !isset($notifiedIds[$uid])) {
+                    $notifiedIds[$uid] = true;
+                    Notification::send($uid, $title, $message, $type, $url);
+                }
+            }
+            if ($createdByUserId && $createdByUserId !== $currentUserId && !isset($notifiedIds[$createdByUserId])) {
+                Notification::send($createdByUserId, $title, $message, $type, $url);
+            }
+        } catch (\Throwable $e) {
+            // Abaikan error notifikasi agar tidak menggagalkan transaksi utama
+        }
+    }
 
     protected function checkSarprasAccess(): array {
         $this->requireAuth();
@@ -607,16 +745,39 @@ class SarprasController extends Controller {
     // 3. PURCHASE ORDER (PO) / FORMULIR PERMINTAAN BARANG
     // =========================================================================
     public function poIndex(): void {
+        $this->ensurePoEnhancementSchema();
         $access = $this->checkSarprasAccess();
         $isYayasan = $access['isYayasan'];
         $userUnitId = $access['unitId'];
+        $activeRole = $access['activeRole'];
+
+        $deputiUnitIds = [];
+        if ($activeRole === 'deputi_pendidikan') {
+            $deputiUnitIds = array_map('intval', DeputiController::getDeputiUnitIds((int)Auth::id()));
+        }
 
         $unitFilter = $isYayasan ? (isset($_GET['unit_id']) && $_GET['unit_id'] !== '' ? (int)$_GET['unit_id'] : null) : $userUnitId;
+        if ($activeRole === 'deputi_pendidikan' && $unitFilter !== null && !in_array($unitFilter, $deputiUnitIds, true)) {
+            $unitFilter = null;
+        }
         $statusFilter = trim($_GET['status'] ?? '');
+        $categoryFilter = trim($_GET['po_category'] ?? '');
         $contractorFilter = isset($_GET['filter']) && $_GET['filter'] === 'contractor';
 
         $where = ["1=1"];
         $params = [];
+
+        if ($activeRole === 'deputi_pendidikan') {
+            if (empty($deputiUnitIds)) {
+                $where[] = "1=0";
+            } else {
+                $ph = implode(',', array_fill(0, count($deputiUnitIds), '?'));
+                $where[] = "po.unit_id IN ({$ph})";
+                foreach ($deputiUnitIds as $duid) {
+                    $params[] = $duid;
+                }
+            }
+        }
 
         if ($unitFilter !== null) {
             $where[] = "po.unit_id = ?";
@@ -625,6 +786,10 @@ class SarprasController extends Controller {
         if (!empty($statusFilter)) {
             $where[] = "po.status = ?";
             $params[] = $statusFilter;
+        }
+        if (!empty($categoryFilter)) {
+            $where[] = "po.po_category = ?";
+            $params[] = $categoryFilter;
         }
         if ($contractorFilter) {
             $where[] = "po.needs_contractor = 1";
@@ -644,20 +809,36 @@ class SarprasController extends Controller {
             $params
         );
 
-        $units = Database::fetchAll("SELECT * FROM units ORDER BY id ASC");
+        if ($activeRole === 'deputi_pendidikan') {
+            if (empty($deputiUnitIds)) {
+                $units = [];
+            } else {
+                $ph = implode(',', array_fill(0, count($deputiUnitIds), '?'));
+                $units = Database::fetchAll("SELECT * FROM units WHERE id IN ({$ph}) ORDER BY id ASC", $deputiUnitIds);
+            }
+        } else {
+            $units = Database::fetchAll("SELECT * FROM units ORDER BY id ASC");
+        }
 
         $this->view('sarpras/po_index', [
-            'pageTitle'    => 'Formulir Permintaan Barang (Purchase Order)',
-            'orders'       => $orders,
-            'units'        => $units,
-            'access'       => $access,
-            'selectedUnit' => $unitFilter,
-            'statusFilter' => $statusFilter
+            'pageTitle'      => 'Formulir Permintaan Barang (Purchase Order)',
+            'orders'         => $orders,
+            'units'          => $units,
+            'access'         => $access,
+            'selectedUnit'   => $unitFilter,
+            'statusFilter'   => $statusFilter,
+            'categoryFilter' => $categoryFilter
         ]);
     }
 
     public function poCreate(): void {
+        $this->ensurePoEnhancementSchema();
         $access = $this->checkSarprasAccess();
+        if (!in_array($access['activeRole'], ['sarpras', 'operator_yayasan'], true)) {
+            $this->setFlash('danger', 'Akses ditolak: Hanya Sarpras Unit atau Operator Yayasan yang dapat membuat Formulir PO.');
+            $this->redirect(Auth::baseUrl() . '/sarpras/po');
+            return;
+        }
         $unitId = $access['unitId'];
         $unit = Database::fetch("SELECT * FROM units WHERE id = ?", [$unitId]);
         if (!$unit && !empty($access['isYayasan'])) {
@@ -762,25 +943,112 @@ class SarprasController extends Controller {
     }
 
     public function poSave(): void {
+        $this->ensurePoEnhancementSchema();
         $access = $this->checkSarprasAccess();
+        if (!in_array($access['activeRole'], ['sarpras', 'operator_yayasan'], true)) {
+            $this->setFlash('danger', 'Akses ditolak: Hanya Sarpras Unit atau Operator Yayasan yang dapat menyimpan Formulir PO.');
+            $this->redirect(Auth::baseUrl() . '/sarpras/po');
+            return;
+        }
         $unitId = $access['isYayasan'] ? (int)($_POST['unit_id'] ?? $access['unitId']) : $access['unitId'];
         
         $poNumber = trim($_POST['po_number'] ?? '');
-        $requestDate = trim($_POST['request_date'] ?? date('Y-m-d'));
+        $requestDate = trim($_POST['request_date'] ?? '');
+        $poCategory = trim($_POST['po_category'] ?? '');
         $reason = trim($_POST['reason'] ?? '');
         $procurementDivision = trim($_POST['procurement_division'] ?? 'Divisi Pengadaan Barang');
-        $deliveryDate = !empty($_POST['delivery_date']) ? trim($_POST['delivery_date']) : null;
+        $deliveryDate = trim($_POST['delivery_date'] ?? '');
         $deliveryLocation = trim($_POST['delivery_location'] ?? '');
-        if (($deliveryLocation === '__CUSTOM__' || empty($deliveryLocation)) && !empty($_POST['custom_delivery_location'])) {
-            $deliveryLocation = trim($_POST['custom_delivery_location']);
+        if ($deliveryLocation === '__CUSTOM__') {
+            $deliveryLocation = trim($_POST['custom_delivery_location'] ?? '');
         }
         $specialNotes = trim($_POST['special_notes'] ?? '');
         $needsContractor = !empty($_POST['needs_contractor']) ? 1 : 0;
 
-        if (empty($poNumber) || empty($reason) || empty($deliveryLocation)) {
-            $this->setFlash('danger', 'Mohon lengkapi Nomor PO, Alasan Permintaan, dan Lokasi Delivery.');
+        if (
+            empty($poNumber) ||
+            empty($requestDate) ||
+            !in_array($poCategory, ['Perawatan', 'Peremajaan'], true) ||
+            empty($reason) ||
+            empty($procurementDivision) ||
+            empty($deliveryDate) ||
+            empty($deliveryLocation) ||
+            empty($specialNotes)
+        ) {
+            $this->setFlash('danger', 'Seluruh isian formulir PO wajib diisi lengkap oleh Sarpras (termasuk Kategori Dokumen Perawatan/Peremajaan, Tanggal Delivery, Lokasi Delivery, Alasan, dan Catatan Khusus).');
             $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
             return;
+        }
+
+        // Validasi seluruh item barang sebelum insert ke database
+        $descriptions = $_POST['description'] ?? [];
+        $specs = $_POST['specs'] ?? [];
+        $rapbs = $_POST['rapbs'] ?? [];
+        $uom = $_POST['unit_of_measure'] ?? [];
+        $stockPos = $_POST['stock_position'] ?? [];
+        $qtyOrder = $_POST['quantity_ordered'] ?? [];
+        $procTime = $_POST['procurement_time'] ?? [];
+        $costBurden = $_POST['cost_burden_unit'] ?? [];
+        $isConsumables = $_POST['is_consumable'] ?? [];
+        $catIds = $_POST['item_category_id'] ?? [];
+
+        if (empty($descriptions) || !is_array($descriptions)) {
+            $this->setFlash('danger', 'Minimal harus ada 1 item barang yang diminta pada Formulir PO.');
+            $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
+            return;
+        }
+
+        $validatedItems = [];
+        $rowNumber = 1;
+        foreach ($descriptions as $i => $descRaw) {
+            $desc = trim((string)$descRaw);
+            $specVal = trim((string)($specs[$i] ?? ''));
+            $rapbsVal = trim((string)($rapbs[$i] ?? ''));
+            $uomVal = trim((string)($uom[$i] ?? ''));
+            $stockRaw = $stockPos[$i] ?? '';
+            $qtyVal = (int)($qtyOrder[$i] ?? 0);
+            $procTimeVal = trim((string)($procTime[$i] ?? ''));
+            $costBurdenVal = trim((string)($costBurden[$i] ?? ''));
+            if ($costBurdenVal === '__CUSTOM__') {
+                $costBurdenVal = trim((string)($_POST['custom_cost_burden'][$i] ?? ''));
+            }
+            $catIdVal = (int)($catIds[$i] ?? 0);
+            $isConsVal = !empty($isConsumables[$i]) ? 1 : 0;
+
+            $hasPhoto = !empty($_FILES['item_photo']['name'][$i]) && ($_FILES['item_photo']['error'][$i] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK;
+
+            if (
+                $desc === '' ||
+                $specVal === '' ||
+                !in_array($rapbsVal, ['YA', 'TIDAK'], true) ||
+                $uomVal === '' ||
+                $stockRaw === '' || !is_numeric($stockRaw) || (int)$stockRaw < 0 ||
+                $qtyVal < 1 ||
+                !preg_match('/^\d{4}-\d{2}-\d{2}$/', $procTimeVal) ||
+                $costBurdenVal === '' ||
+                $catIdVal <= 0 ||
+                !$hasPhoto
+            ) {
+                $this->setFlash('danger', "Semua kolom pada baris item ke-{$rowNumber} wajib diisi lengkap (Deskripsi, Spesifikasi, RAPBS, Satuan, Posisi Stok, Order >= 1, Tanggal Waktu Pengadaan, Beban/Sub Unit, Kategori Aset, dan Foto Referensi).");
+                $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
+                return;
+            }
+
+            $validatedItems[] = [
+                'orig_index'       => $i,
+                'item_no'          => $rowNumber,
+                'description'      => $desc,
+                'specs'            => $specVal,
+                'rapbs'            => $rapbsVal,
+                'unit_of_measure'  => $uomVal,
+                'stock_position'   => (int)$stockRaw,
+                'quantity_ordered' => $qtyVal,
+                'procurement_time' => $procTimeVal,
+                'cost_burden_unit' => $costBurdenVal,
+                'is_consumable'    => $isConsVal,
+                'category_id'      => $catIdVal,
+            ];
+            $rowNumber++;
         }
 
         // Check unique PO number
@@ -794,45 +1062,17 @@ class SarprasController extends Controller {
         $requestedByName = $employee['nama'] ?? ($user['name'] ?? 'Sarpras Unit');
 
         Database::execute(
-            "INSERT INTO purchase_orders (po_number, unit_id, created_by_user_id, request_date, reason, 
+            "INSERT INTO purchase_orders (po_number, unit_id, created_by_user_id, request_date, po_category, reason, 
              procurement_division, delivery_date, delivery_location, special_notes, needs_contractor, 
              status, requested_by_name, requested_by_title, requested_at) 
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Menunggu_Kepsek', ?, 'Sarpras', NOW())",
-            [$poNumber, $unitId, Auth::id(), $requestDate, $reason, $procurementDivision, $deliveryDate, $deliveryLocation, $specialNotes, $needsContractor, $requestedByName]
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Menunggu_Kepsek', ?, 'Sarpras', NOW())",
+            [$poNumber, $unitId, Auth::id(), $requestDate, $poCategory, $reason, $procurementDivision, $deliveryDate, $deliveryLocation, $specialNotes, $needsContractor, $requestedByName]
         );
 
         $poId = (int)Database::lastInsertId();
 
-        // Save Items
-        $descriptions = $_POST['description'] ?? [];
-        $specs = $_POST['specs'] ?? [];
-        $rapbs = $_POST['rapbs'] ?? [];
-        $uom = $_POST['unit_of_measure'] ?? [];
-        $stockPos = $_POST['stock_position'] ?? [];
-        $qtyOrder = $_POST['quantity_ordered'] ?? [];
-        $procTime = $_POST['procurement_time'] ?? [];
-        $costBurden = $_POST['cost_burden_unit'] ?? [];
-        $isConsumables = $_POST['is_consumable'] ?? [];
-        $catIds = $_POST['item_category_id'] ?? [];
-
-        foreach ($descriptions as $i => $desc) {
-            $desc = trim($desc);
-            if (empty($desc)) continue;
-
-            $itemNo = $i + 1;
-            $specVal = trim($specs[$i] ?? '');
-            $rapbsVal = (isset($rapbs[$i]) && $rapbs[$i] === 'TIDAK') ? 'TIDAK' : 'YA';
-            $uomVal = trim($uom[$i] ?? 'unit');
-            $stockPosVal = (int)($stockPos[$i] ?? 0);
-            $qtyVal = max(1, (int)($qtyOrder[$i] ?? 1));
-            $costBurdenVal = trim($costBurden[$i] ?? '');
-            if (($costBurdenVal === '__CUSTOM__' || empty($costBurdenVal)) && !empty($_POST['custom_cost_burden'][$i])) {
-                $costBurdenVal = trim($_POST['custom_cost_burden'][$i]);
-            }
-            $isConsVal = !empty($isConsumables[$i]) ? 1 : 0;
-            $catIdVal = !empty($catIds[$i]) ? (int)$catIds[$i] : null;
-
-            // Upload photo for item if provided
+        foreach ($validatedItems as $vItem) {
+            $i = $vItem['orig_index'];
             $itemPhotoPath = null;
             if (!empty($_FILES['item_photo']['name'][$i]) && $_FILES['item_photo']['error'][$i] === UPLOAD_ERR_OK) {
                 $fileArr = [
@@ -852,21 +1092,47 @@ class SarprasController extends Controller {
                 "INSERT INTO purchase_order_items (po_id, item_no, description, specs, rapbs, unit_of_measure, 
                  stock_position, quantity_ordered, procurement_time, cost_burden_unit, photo, is_consumable, category_id, status) 
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')",
-                [$poId, $itemNo, $desc, $specVal, $rapbsVal, $uomVal, $stockPosVal, $qtyVal, $procTimeVal, $costBurdenVal, $itemPhotoPath, $isConsVal, $catIdVal]
+                [
+                    $poId,
+                    $vItem['item_no'],
+                    $vItem['description'],
+                    $vItem['specs'],
+                    $vItem['rapbs'],
+                    $vItem['unit_of_measure'],
+                    $vItem['stock_position'],
+                    $vItem['quantity_ordered'],
+                    $vItem['procurement_time'],
+                    $vItem['cost_burden_unit'],
+                    $itemPhotoPath,
+                    $vItem['is_consumable'],
+                    $vItem['category_id']
+                ]
             );
         }
 
         AuditLog::log('CREATE_PURCHASE_ORDER', 'purchase_orders', $poId, null, [
             'po_number'        => $poNumber,
+            'po_category'      => $poCategory,
             'needs_contractor' => $needsContractor,
-            'items_count'      => count($descriptions)
+            'items_count'      => count($validatedItems)
         ]);
+
+        // CC otomatis ke Deputi Pendidikan pembina unit
+        $this->notifyDeputiPoCc(
+            $unitId,
+            $poId,
+            $poNumber,
+            "PO Baru ({$poCategory})",
+            "Sarpras {$requestedByName} mengajukan PO {$poNumber} kategori {$poCategory}: {$reason}. Status saat ini: Menunggu Kepala Sekolah.",
+            'info'
+        );
 
         $this->setFlash('success', "Formulir Permintaan Barang ({$poNumber}) berhasil dibuat dan diteruskan ke Kepala Sekolah untuk persetujuan.");
         $this->redirect(Auth::baseUrl() . '/sarpras/po/detail/' . $poId);
     }
 
     public function poDetail(int $id): void {
+        $this->ensurePoEnhancementSchema();
         $access = $this->checkSarprasAccess();
         $po = Database::fetch(
             "SELECT po.*, u.name as unit_name, u.code as unit_code, u.address as unit_address, u.phone as unit_phone 
@@ -882,7 +1148,15 @@ class SarprasController extends Controller {
             return;
         }
 
-        if (!$access['isYayasan'] && (int)$po['unit_id'] !== (int)$access['unitId']) {
+        if ($access['activeRole'] === 'deputi_pendidikan') {
+            $deputiUnitIds = array_map('intval', DeputiController::getDeputiUnitIds((int)Auth::id()));
+            if (!in_array((int)$po['unit_id'], $deputiUnitIds, true)) {
+                AuditLog::log('IDOR_PO_DETAIL_BLOCKED', 'purchase_orders', $id);
+                $this->setFlash('danger', 'Akses ditolak: Anda hanya dapat memantau PO dari unit sekolah binaan Anda.');
+                $this->redirect(Auth::baseUrl() . '/sarpras/po');
+                return;
+            }
+        } elseif (!$access['isYayasan'] && (int)$po['unit_id'] !== (int)$access['unitId']) {
             AuditLog::log('IDOR_PO_DETAIL_BLOCKED', 'purchase_orders', $id);
             $this->setFlash('danger', 'Akses ditolak: Anda hanya dapat melihat detail PO dari unit sekolah Anda sendiri.');
             $this->redirect(Auth::baseUrl() . '/sarpras/po');
@@ -895,11 +1169,27 @@ class SarprasController extends Controller {
                                      WHERE poi.po_id = ? 
                                      ORDER BY poi.item_no ASC", [$id]);
 
+        $revisions = Database::fetchAll(
+            "SELECT * FROM purchase_order_revisions WHERE po_id = ? ORDER BY created_at DESC, id DESC",
+            [$id]
+        );
+        foreach ($revisions as &$rev) {
+            $decoded = json_decode((string)($rev['changes_json'] ?? '[]'), true);
+            $rev['changes'] = is_array($decoded) ? $decoded : [];
+        }
+        unset($rev);
+
+        $deputiCcList = $this->getUnitDeputis((int)$po['unit_id']);
+        $categories = Database::fetchAll("SELECT * FROM asset_categories ORDER BY name ASC");
+
         $this->view('sarpras/po_detail', [
-            'pageTitle' => 'Detail PO ' . $po['po_number'],
-            'po'        => $po,
-            'items'     => $items,
-            'access'    => $access
+            'pageTitle'    => 'Detail PO ' . $po['po_number'],
+            'po'           => $po,
+            'items'        => $items,
+            'access'       => $access,
+            'revisions'    => $revisions,
+            'deputiCcList' => $deputiCcList,
+            'categories'   => $categories
         ]);
     }
 
@@ -936,7 +1226,205 @@ class SarprasController extends Controller {
         );
 
         AuditLog::log('APPROVE_PO_KEPSEK', 'purchase_orders', $poId, null, ['approver' => $name]);
+        $this->notifyDeputiPoCc(
+            (int)$po['unit_id'],
+            $poId,
+            $po['po_number'],
+            'Disetujui Kepala Sekolah',
+            "PO {$po['po_number']} telah disetujui Kepala Sekolah ({$name}) dan diteruskan ke Direktur Pengadaan.",
+            'info'
+        );
         $this->setFlash('success', "PO {$po['po_number']} berhasil disetujui oleh Kepala Sekolah dan diteruskan ke Direktur Pengadaan.");
+        $this->redirect(Auth::baseUrl() . '/sarpras/po/detail/' . $poId);
+    }
+
+    public function poRevise(): void {
+        $this->ensurePoEnhancementSchema();
+        $this->requireRole(['direktur_pengadaan', 'operator_yayasan']);
+
+        $poId = (int)($_POST['po_id'] ?? 0);
+        $revisionNotes = trim($_POST['revision_notes'] ?? '');
+
+        $po = Database::fetch("SELECT * FROM purchase_orders WHERE id = ?", [$poId]);
+        if (!$po) {
+            $this->setFlash('danger', 'PO tidak ditemukan.');
+            $this->redirect(Auth::baseUrl() . '/sarpras/po');
+            return;
+        }
+
+        if (in_array($po['status'], ['Selesai', 'Ditolak'], true)) {
+            $this->setFlash('warning', 'PO yang sudah Selesai atau Ditolak tidak dapat dikoreksi.');
+            $this->redirect(Auth::baseUrl() . '/sarpras/po/detail/' . $poId);
+            return;
+        }
+
+        if ($revisionNotes === '') {
+            $this->setFlash('danger', 'Catatan koreksi wajib diisi agar Sarpras dan Kepala Sekolah mengetahui alasan perubahan.');
+            $this->redirect(Auth::baseUrl() . '/sarpras/po/detail/' . $poId);
+            return;
+        }
+
+        $user = Auth::user();
+        $emp = Database::fetch("SELECT nama FROM employees WHERE user_id = ?", [Auth::id()]);
+        $reviserName = $emp['nama'] ?? ($user['name'] ?? 'Direktur Pengadaan');
+
+        $newCategory = trim($_POST['po_category'] ?? ($po['po_category'] ?? 'Perawatan'));
+        if (!in_array($newCategory, ['Perawatan', 'Peremajaan'], true)) {
+            $newCategory = $po['po_category'] ?: 'Perawatan';
+        }
+        $newReason = trim($_POST['reason'] ?? $po['reason']);
+        $newDeliveryDate = trim($_POST['delivery_date'] ?? ($po['delivery_date'] ?? ''));
+        $newDeliveryDateSql = $newDeliveryDate !== '' ? $newDeliveryDate : null;
+        $newDeliveryLocation = trim($_POST['delivery_location'] ?? $po['delivery_location']);
+        $newNeedsContractor = !empty($_POST['needs_contractor']) ? 1 : 0;
+        $newSpecialNotes = trim($_POST['special_notes'] ?? ($po['special_notes'] ?? ''));
+
+        $changes = [];
+        $trackChange = static function (string $field, string $label, string $oldVal, string $newVal) use (&$changes): void {
+            if (trim($oldVal) !== trim($newVal)) {
+                $changes[] = [
+                    'field' => $field,
+                    'label' => $label,
+                    'old'   => trim($oldVal) !== '' ? trim($oldVal) : '-',
+                    'new'   => trim($newVal) !== '' ? trim($newVal) : '-',
+                ];
+            }
+        };
+
+        $trackChange('po_category', 'Kategori Dokumen PO', (string)($po['po_category'] ?? 'Perawatan'), $newCategory);
+        $trackChange('reason', 'Alasan Permintaan', (string)$po['reason'], $newReason);
+        $trackChange(
+            'delivery_date',
+            'Tanggal Delivery',
+            self::formatProcurementDate($po['delivery_date'] ?? ''),
+            self::formatProcurementDate($newDeliveryDateSql ?? '')
+        );
+        $trackChange('delivery_location', 'Lokasi Delivery', (string)$po['delivery_location'], $newDeliveryLocation);
+        $trackChange(
+            'needs_contractor',
+            'Butuh Kontraktor',
+            ((int)$po['needs_contractor'] === 1 ? 'Ya' : 'Tidak'),
+            ($newNeedsContractor === 1 ? 'Ya' : 'Tidak')
+        );
+        $trackChange('special_notes', 'Catatan Khusus', (string)($po['special_notes'] ?? ''), $newSpecialNotes);
+
+        Database::execute(
+            "UPDATE purchase_orders
+             SET po_category = ?, reason = ?, delivery_date = ?, delivery_location = ?,
+                 needs_contractor = ?, special_notes = ?,
+                 last_revised_at = NOW(), last_revised_by_user_id = ?, last_revised_by_name = ?,
+                 revision_count = COALESCE(revision_count, 0) + 1, updated_at = NOW()
+             WHERE id = ?",
+            [
+                $newCategory,
+                $newReason,
+                $newDeliveryDateSql,
+                $newDeliveryLocation,
+                $newNeedsContractor,
+                $newSpecialNotes,
+                Auth::id(),
+                $reviserName,
+                $poId
+            ]
+        );
+
+        // Koreksi item barang
+        $itemIds = $_POST['item_id'] ?? [];
+        $itemDescs = $_POST['item_description'] ?? [];
+        $itemSpecs = $_POST['item_specs'] ?? [];
+        $itemRapbs = $_POST['item_rapbs'] ?? [];
+        $itemUom = $_POST['item_uom'] ?? [];
+        $itemQty = $_POST['item_qty'] ?? [];
+        $itemProcTime = $_POST['item_procurement_time'] ?? [];
+        $itemCostBurden = $_POST['item_cost_burden'] ?? [];
+        $itemCatId = $_POST['item_category_id'] ?? [];
+        $itemCons = $_POST['item_is_consumable'] ?? [];
+
+        $existingItems = Database::fetchAll("SELECT * FROM purchase_order_items WHERE po_id = ? ORDER BY item_no ASC", [$poId]);
+        $itemMap = [];
+        foreach ($existingItems as $ei) {
+            $itemMap[(int)$ei['id']] = $ei;
+        }
+
+        foreach ($itemIds as $idx => $rawId) {
+            $itemId = (int)$rawId;
+            if (!isset($itemMap[$itemId])) {
+                continue;
+            }
+            $oldItem = $itemMap[$itemId];
+            $no = (int)$oldItem['item_no'];
+
+            $descNew = trim((string)($itemDescs[$idx] ?? $oldItem['description']));
+            $specsNew = trim((string)($itemSpecs[$idx] ?? $oldItem['specs']));
+            $rapbsNew = (isset($itemRapbs[$idx]) && $itemRapbs[$idx] === 'TIDAK') ? 'TIDAK' : 'YA';
+            $uomNew = trim((string)($itemUom[$idx] ?? $oldItem['unit_of_measure']));
+            $qtyNew = max(1, (int)($itemQty[$idx] ?? $oldItem['quantity_ordered']));
+            $procTimeNew = trim((string)($itemProcTime[$idx] ?? ($oldItem['procurement_time'] ?? '')));
+            $costBurdenNew = trim((string)($itemCostBurden[$idx] ?? ($oldItem['cost_burden_unit'] ?? '')));
+            $catIdNew = !empty($itemCatId[$idx]) ? (int)$itemCatId[$idx] : null;
+            $consNew = !empty($itemCons[$itemId]) ? 1 : 0;
+
+            $trackChange("item_{$no}_desc", "Item #{$no} - Deskripsi", (string)$oldItem['description'], $descNew);
+            $trackChange("item_{$no}_specs", "Item #{$no} - Spesifikasi", (string)($oldItem['specs'] ?? ''), $specsNew);
+            $trackChange("item_{$no}_rapbs", "Item #{$no} - RAPBS", (string)$oldItem['rapbs'], $rapbsNew);
+            $trackChange("item_{$no}_uom", "Item #{$no} - Satuan", (string)$oldItem['unit_of_measure'], $uomNew);
+            $trackChange("item_{$no}_qty", "Item #{$no} - Jumlah Order", (string)$oldItem['quantity_ordered'], (string)$qtyNew);
+            $trackChange(
+                "item_{$no}_proc_time",
+                "Item #{$no} - Waktu Pengadaan",
+                self::formatProcurementDate($oldItem['procurement_time'] ?? ''),
+                self::formatProcurementDate($procTimeNew)
+            );
+            $trackChange("item_{$no}_cost", "Item #{$no} - Beban/Sub Unit", (string)($oldItem['cost_burden_unit'] ?? ''), $costBurdenNew);
+            $trackChange(
+                "item_{$no}_cons",
+                "Item #{$no} - ATK/Habis Pakai",
+                ((int)$oldItem['is_consumable'] === 1 ? 'Ya' : 'Tidak'),
+                ($consNew === 1 ? 'Ya' : 'Tidak')
+            );
+
+            Database::execute(
+                "UPDATE purchase_order_items
+                 SET description = ?, specs = ?, rapbs = ?, unit_of_measure = ?,
+                     quantity_ordered = ?, procurement_time = ?, cost_burden_unit = ?,
+                     category_id = ?, is_consumable = ?
+                 WHERE id = ? AND po_id = ?",
+                [$descNew, $specsNew, $rapbsNew, $uomNew, $qtyNew, $procTimeNew, $costBurdenNew, $catIdNew, $consNew, $itemId, $poId]
+            );
+        }
+
+        Database::execute(
+            "INSERT INTO purchase_order_revisions (po_id, revised_by_user_id, revised_by_name, revision_notes, changes_json, created_at)
+             VALUES (?, ?, ?, ?, ?, NOW())",
+            [$poId, Auth::id(), $reviserName, $revisionNotes, json_encode($changes, JSON_UNESCAPED_UNICODE)]
+        );
+
+        AuditLog::log('REVISE_PO_PENGADAAN', 'purchase_orders', $poId, null, [
+            'reviser'       => $reviserName,
+            'changes_count' => count($changes),
+            'notes'         => $revisionNotes
+        ]);
+
+        $changeCount = count($changes);
+        $notifMsg = "Direktur Pengadaan ({$reviserName}) mengoreksi PO {$po['po_number']} ({$changeCount} perubahan). Catatan: {$revisionNotes}";
+        $this->notifyUnitSarprasAndKepsek(
+            (int)$po['unit_id'],
+            $poId,
+            "PO {$po['po_number']} Dikoreksi Direktur Pengadaan",
+            $notifMsg,
+            'warning',
+            !empty($po['created_by_user_id']) ? (int)$po['created_by_user_id'] : null
+        );
+        $this->notifyDeputiPoCc(
+            (int)$po['unit_id'],
+            $poId,
+            $po['po_number'],
+            'Dikoreksi Direktur Pengadaan',
+            $notifMsg,
+            'warning'
+        );
+
+        $this->setFlash('success', "Koreksi PO {$po['po_number']} berhasil disimpan ({$changeCount} perubahan tercatat) dan notifikasi telah dikirim ke Sarpras, Kepala Sekolah, serta CC Deputi Pendidikan.");
         $this->redirect(Auth::baseUrl() . '/sarpras/po/detail/' . $poId);
     }
 
@@ -974,8 +1462,24 @@ class SarprasController extends Controller {
         ]);
 
         if ($nextStatus === 'Menunggu_Direktur_Sarpras') {
+            $this->notifyDeputiPoCc(
+                (int)$po['unit_id'],
+                $poId,
+                $po['po_number'],
+                'Disetujui Direktur Pengadaan',
+                "PO {$po['po_number']} disetujui Direktur Pengadaan ({$name}) dan diteruskan ke Direktur Sarpras (kontraktor).",
+                'info'
+            );
             $this->setFlash('success', "PO {$po['po_number']} disetujui oleh Direktur Pengadaan. Karena butuh kontraktor/pengerjaan lanjutan, PO diteruskan ke Direktur Sarpras.");
         } else {
+            $this->notifyDeputiPoCc(
+                (int)$po['unit_id'],
+                $poId,
+                $po['po_number'],
+                'Disetujui Direktur Pengadaan',
+                "PO {$po['po_number']} telah disetujui penuh oleh Direktur Pengadaan ({$name}) dan siap untuk realisasi oleh Sarpras Unit.",
+                'success'
+            );
             $this->setFlash('success', "PO {$po['po_number']} telah disetujui penuh oleh Direktur Pengadaan dan siap untuk pengerjaan/realisasi.");
         }
 
@@ -1007,6 +1511,14 @@ class SarprasController extends Controller {
         );
 
         AuditLog::log('APPROVE_PO_SARPRAS_DIR', 'purchase_orders', $poId, null, ['approver' => $name]);
+        $this->notifyDeputiPoCc(
+            (int)$po['unit_id'],
+            $poId,
+            $po['po_number'],
+            'Disetujui Direktur Sarpras',
+            "Pengerjaan kontraktor PO {$po['po_number']} disetujui Direktur Sarpras ({$name}) dan siap direalisasikan.",
+            'success'
+        );
         $this->setFlash('success', "Pengerjaan kontraktor PO {$po['po_number']} telah disetujui oleh Direktur Sarpras. Pengerjaan dapat segera dilaksanakan.");
         $this->redirect(Auth::baseUrl() . '/sarpras/po/detail/' . $poId);
     }
@@ -1023,6 +1535,14 @@ class SarprasController extends Controller {
                 [$reason, Auth::id(), $poId]
             );
             AuditLog::log('REJECT_PO', 'purchase_orders', $poId, null, ['reason' => $reason]);
+            $this->notifyDeputiPoCc(
+                (int)$po['unit_id'],
+                $poId,
+                $po['po_number'],
+                'PO Ditolak',
+                "PO {$po['po_number']} ditolak dengan alasan: {$reason}",
+                'danger'
+            );
             $this->setFlash('warning', "PO {$po['po_number']} telah ditolak dengan catatan: {$reason}");
         }
         $this->redirect(Auth::baseUrl() . '/sarpras/po/detail/' . $poId);
@@ -1133,13 +1653,23 @@ class SarprasController extends Controller {
             'assets_added' => $stockAdded
         ]);
 
+        $this->notifyDeputiPoCc(
+            (int)$po['unit_id'],
+            $poId,
+            $po['po_number'],
+            'PO Selesai & Masuk Stok',
+            "Realisasi PO {$po['po_number']} telah selesai oleh Sarpras ({$stockAdded} item masuk stok aset unit).",
+            'success'
+        );
+
         $this->setFlash('success', "Pengerjaan PO {$po['po_number']} selesai dan surat jalan telah diunggah! Barang-barang telah otomatis dimasukkan ke dalam stok/inventaris sistem ({$stockAdded} item tercatat).");
         $this->redirect(Auth::baseUrl() . '/sarpras/po/detail/' . $poId);
     }
 
     // --- CETAK / PRINT FORMULIR PERMINTAAN BARANG (PO) ---
     public function poPrint(int $id): void {
-        $this->checkSarprasAccess();
+        $this->ensurePoEnhancementSchema();
+        $access = $this->checkSarprasAccess();
         $po = Database::fetch(
             "SELECT po.*, u.name as unit_name, u.code as unit_code, u.address as unit_address, u.phone as unit_phone, u.kop_title, u.kop_subtitle, u.logo_path 
              FROM purchase_orders po 
@@ -1152,16 +1682,39 @@ class SarprasController extends Controller {
             die('Data PO tidak ditemukan.');
         }
 
+        if ($access['activeRole'] === 'deputi_pendidikan') {
+            $deputiUnitIds = array_map('intval', DeputiController::getDeputiUnitIds((int)Auth::id()));
+            if (!in_array((int)$po['unit_id'], $deputiUnitIds, true)) {
+                die('Akses ditolak: Anda hanya dapat mencetak PO dari unit sekolah binaan Anda.');
+            }
+        } elseif (!$access['isYayasan'] && (int)$po['unit_id'] !== (int)$access['unitId']) {
+            die('Akses ditolak.');
+        }
+
         $items = Database::fetchAll("SELECT poi.*, c.name as category_name 
                                      FROM purchase_order_items poi 
                                      LEFT JOIN asset_categories c ON poi.category_id = c.id 
                                      WHERE poi.po_id = ? 
                                      ORDER BY poi.item_no ASC", [$id]);
 
+        $revisions = Database::fetchAll(
+            "SELECT * FROM purchase_order_revisions WHERE po_id = ? ORDER BY created_at DESC, id DESC",
+            [$id]
+        );
+        foreach ($revisions as &$rev) {
+            $decoded = json_decode((string)($rev['changes_json'] ?? '[]'), true);
+            $rev['changes'] = is_array($decoded) ? $decoded : [];
+        }
+        unset($rev);
+
+        $deputiCcList = $this->getUnitDeputis((int)$po['unit_id']);
+
         $this->view('sarpras/po_print', [
-            'pageTitle' => 'Formulir Permintaan Barang - ' . $po['po_number'],
-            'po'        => $po,
-            'items'     => $items
+            'pageTitle'    => 'Formulir Permintaan Barang - ' . $po['po_number'],
+            'po'           => $po,
+            'items'        => $items,
+            'revisions'    => $revisions,
+            'deputiCcList' => $deputiCcList
         ], null);
     }
 

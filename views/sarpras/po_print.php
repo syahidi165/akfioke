@@ -1,8 +1,12 @@
 <?php
 // views/sarpras/po_print.php
 use Core\SecurityHelper;
+use App\Controllers\SarprasController;
 
 $items = $items ?? [];
+$poCategory = $po['po_category'] ?? 'Perawatan';
+$revisions = $revisions ?? [];
+$deputiCcList = $deputiCcList ?? [];
 
 // Helper untuk embed gambar sebagai data URI agar rendering instan & anti-stuck loading
 if (!function_exists('resolveEmbeddedImage')) {
@@ -469,6 +473,11 @@ $colWidth = $isContractor ? '25%' : '33.33%';
     <!-- META DATA PEMBELIAN -->
     <table class="meta-table">
         <tr>
+            <td class="meta-label" style="width: 140px;">Kategori Dokumen</td>
+            <td style="width: 6px;">:</td>
+            <td colspan="4"><strong><?= SecurityHelper::escape(strtoupper($poCategory)) ?></strong></td>
+        </tr>
+        <tr>
             <td class="meta-label" style="width: 140px;">Alasan Permintaan</td>
             <td style="width: 6px;">:</td>
             <td colspan="4"><?= SecurityHelper::escape($po['reason']) ?></td>
@@ -518,7 +527,7 @@ $colWidth = $isContractor ? '25%' : '33.33%';
                     <td style="text-align: center;"><?= SecurityHelper::escape($item['unit_of_measure']) ?></td>
                     <td style="text-align: center;"><?= (int)$item['stock_position'] ?></td>
                     <td style="text-align: center; font-weight: 800; font-size: 9.5pt; color: #0f766e;"><?= (int)$item['quantity_ordered'] ?></td>
-                    <td style="text-align: center; font-size: 8pt;"><?= SecurityHelper::escape($item['procurement_time'] ?: '-') ?></td>
+                    <td style="text-align: center; font-size: 8pt;"><?= SecurityHelper::escape(SarprasController::formatProcurementDate($item['procurement_time'] ?? '')) ?></td>
                     <td style="text-align: center; font-size: 8pt;"><?= SecurityHelper::escape($item['cost_burden_unit'] ?: '-') ?></td>
                 </tr>
             <?php endforeach; ?>
@@ -537,6 +546,28 @@ $colWidth = $isContractor ? '25%' : '33.33%';
             <?= !empty($po['special_notes']) ? nl2br(SecurityHelper::escape($po['special_notes'])) : '-' ?>
         </div>
     </div>
+
+    <?php if (!empty($revisions)): ?>
+        <?php $latestRev = $revisions[0]; ?>
+        <div class="notes-container" style="border-color: #d97706;">
+            <div class="notes-title" style="background: #fef3c7; color: #92400e;">
+                Catatan Koreksi Direktur Pengadaan (<?= count($revisions) ?>x Koreksi — Terakhir: <?= date('d/m/Y H:i', strtotime($latestRev['created_at'])) ?> WIB oleh <?= SecurityHelper::escape($latestRev['revised_by_name']) ?>) :
+            </div>
+            <div class="notes-body" style="background: #fffbeb;">
+                <div><strong>Catatan:</strong> <?= nl2br(SecurityHelper::escape($latestRev['revision_notes'])) ?></div>
+                <?php if (!empty($latestRev['changes'])): ?>
+                    <ul style="margin: 4px 0 0 16px; padding: 0; font-size: 8pt;">
+                        <?php foreach ($latestRev['changes'] as $chg): ?>
+                            <li>
+                                <strong><?= SecurityHelper::escape($chg['label'] ?? '-') ?>:</strong>
+                                <?= SecurityHelper::escape($chg['old'] ?? '-') ?> &rarr; <strong><?= SecurityHelper::escape($chg['new'] ?? '-') ?></strong>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php endif; ?>
+            </div>
+        </div>
+    <?php endif; ?>
 
     <!-- TANDA TANGAN (KOLOM PERSAHAN DOKUMEN) -->
     <table class="ttd-table">
@@ -600,6 +631,12 @@ $colWidth = $isContractor ? '25%' : '33.33%';
             <?php endif; ?>
         </tr>
     </table>
+
+    <?php if (!empty($deputiCcList)): ?>
+        <div style="font-size: 8pt; color: #334155; margin-top: 8px; padding: 5px 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 3px;">
+            <strong>Tembusan (CC):</strong> Deputi Direktur Pendidikan — <?= SecurityHelper::escape(implode(', ', array_column($deputiCcList, 'nama'))) ?>
+        </div>
+    <?php endif; ?>
 
     <div style="font-size: 7.5pt; color: #64748b; margin-top: 10px; display: flex; justify-content: space-between; border-top: 1px dotted #cbd5e1; padding-top: 6px;">
         <span>Dokumen resmi ini diterbitkan secara sah melalui Sistem Informasi AKFIOKE Terpadu Al-Kahfi Batam.</span>

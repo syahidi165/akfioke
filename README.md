@@ -1,7 +1,7 @@
 # MASEKO / AKFIOKE — Sistem Manajemen Sekolah Terpadu & Penilaian Kinerja (AKFI)
 ### Yayasan Islam Al Kahfi Batam
 
-> *Terakhir diperbarui: 30 November 2026 (Sinkronisasi codebase hingga Pembaruan Kop Divisi Pendidikan & Alamat Yayasan, Penghapusan Frasa "di Kantor Yayasan" pada Jadwal FR 8001C, 3-Tab Pemisahan Antrean Aktif/Diproses/Arsip Lunas + Soft-Archive Hapus dari Daftar di KS & Deputi, Penanda Status Email FR 8001C Terkirim/Belum, Pelebaran Sidebar Responsif 305px, & Perbaikan Margin Rapor Gabungan/Deputi)*
+> *Terakhir diperbarui: 01 Desember 2026 (Sinkronisasi codebase hingga Pembaruan Modul PO Sarpras: Koreksi PO oleh Direktur Pengadaan + Riwayat Perubahan `purchase_order_revisions`, CC & Monitoring PO Unit Binaan untuk Deputi Pendidikan, Kategori Dokumen `Perawatan`/`Peremajaan`, Format Tanggal `Waktu Pengadaan`, & Validasi Seluruh Isian Form PO Wajib Diisi Sarpras)*
 
 Aplikasi web enterprise yang dikembangkan khusus untuk **Yayasan Islam Al Kahfi Batam** menggunakan **PHP 8.x Native + MariaDB/MySQL**, dirancang responsif dengan orientasi **Sidebar**, dukungan **Progressive Web App (PWA)**, multi-role switcher, **Delegasi Izin Switch Akun**, filter **Tahun Ajaran & Semester (Opsi B: 1 TA = 2 Semester Juli–Juni)** global, penyimpanan multi-tier (**Hot & Cold Storage NAS**), serta berjalan secara **offline-ready** tanpa ketergantungan CDN eksternal.
 
@@ -267,6 +267,7 @@ akfioke/
 │   ├── seed.sql                            # Data awal: surah, halaman Madinah, role, akun, indikator AKFI
 │   ├── run_migration.php                   # Migrasi terpadu (Deputi, RAPBS, Struktur Kurikulum, Lintas Unit, dll.)
 │   ├── migrate_cross_unit_roles.php        # Migrasi kolom unit_id pada user_roles (Lintas Unit)
+│   ├── migrate_po_enhancements.php         # Migrasi kategori PO (Perawatan/Peremajaan) & riwayat koreksi
 │   ├── migrate_user_switch_permissions.php # Migrasi tabel izin delegasi switch akun
 │   └── ...                                 # Skrip migrasi & utilitas pendukung lainnya
 ├── public/

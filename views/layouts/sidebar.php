@@ -360,6 +360,12 @@ if (!function_exists('isNavActive')) {
                 </a>
             </div>
             <div class="nav-item">
+                <a href="<?= $baseUrl ?>/sarpras/po" class="nav-link <?= isNavActive('/sarpras/po', $currentPath) ?>">
+                    <i class="fa-solid fa-file-invoice"></i>
+                    <span class="nav-text">Monitoring / CC PO Unit</span>
+                </a>
+            </div>
+            <div class="nav-item">
                 <a href="<?= $baseUrl ?>/rekap/deputi" class="nav-link <?= isNavActive('/rekap/deputi', $currentPath) ?>">
                     <i class="fa-solid fa-table-list"></i>
                     <span class="nav-text">Rekap Indikator Unit</span>
