@@ -155,6 +155,9 @@ Router::post('/users/parent-accounts/reset-password', [MasterController::class, 
 Router::get('/settings/smtp', [MasterController::class, 'smtpSettings']);
 Router::post('/settings/smtp/save', [MasterController::class, 'saveSmtpSettings']);
 Router::post('/settings/smtp/test', [MasterController::class, 'testSmtp']);
+Router::get('/settings/smtp-kepsek', [MasterController::class, 'kepsekSmtpSettings']);
+Router::post('/settings/smtp-kepsek/save', [MasterController::class, 'saveKepsekSmtpSettings']);
+Router::post('/settings/smtp-kepsek/test', [MasterController::class, 'testKepsekSmtp']);
 Router::get('/settings/app', [MasterController::class, 'appSettings']);
 Router::post('/settings/app/save', [MasterController::class, 'saveAppSettings']);
 Router::get('/settings/switch-permissions', [MasterController::class, 'switchPermissions']);
@@ -420,6 +423,8 @@ Router::get('/sarpras/po/create', [SarprasController::class, 'poCreate']);
 Router::post('/sarpras/po/save', [SarprasController::class, 'poSave']);
 Router::get('/sarpras/po/detail/:id', [SarprasController::class, 'poDetail']);
 Router::post('/sarpras/po/approve-kepsek', [SarprasController::class, 'poApproveKepsek']);
+Router::post('/sarpras/po/approve-deputi', [SarprasController::class, 'poApproveDeputi']);
+Router::post('/sarpras/po/approve-dir-pendidikan', [SarprasController::class, 'poApproveDirPendidikan']);
 Router::post('/sarpras/po/approve-pengadaan', [SarprasController::class, 'poApprovePengadaan']);
 Router::post('/sarpras/po/revise', [SarprasController::class, 'poRevise']);
 Router::post('/sarpras/po/approve-sarpras-dir', [SarprasController::class, 'poApproveSarprasDir']);

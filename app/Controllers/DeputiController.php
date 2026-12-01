@@ -1327,6 +1327,22 @@ class DeputiController extends Controller {
             unset($s);
         }
 
+        $poTransactions = [];
+        try {
+            $poTransactions = Database::fetchAll(
+                "SELECT t.*, po.po_number, ri.keterangan as rapbs_keterangan
+                 FROM rapbs_po_transactions t
+                 JOIN purchase_orders po ON t.po_id = po.id
+                 LEFT JOIN rapbs_items ri ON t.rapbs_item_id = ri.id
+                 WHERE t.unit_id = ?
+                 ORDER BY t.created_at DESC, t.id DESC
+                 LIMIT 50",
+                [$unitId]
+            );
+        } catch (\Throwable $e) {
+            $poTransactions = [];
+        }
+
         $this->view('deputi/rapbs', [
             'pageTitle'      => 'Penyusunan & Monitoring RAPBS Sekolah (Format SOP)',
             'units'          => $units,
@@ -1337,7 +1353,8 @@ class DeputiController extends Controller {
             'posDefinitions' => $posDefinitions,
             'isKepsek'       => $isKepsek,
             'deputiList'     => $deputiList,
-            'deputiUserId'   => $deputiUserId
+            'deputiUserId'   => $deputiUserId,
+            'poTransactions' => $poTransactions
         ]);
     }
 

@@ -216,6 +216,12 @@ if (!function_exists('isNavActive')) {
                 </a>
             </div>
             <div class="nav-item">
+                <a href="<?= $baseUrl ?>/sarpras/po" class="nav-link <?= isNavActive('/sarpras/po', $currentPath) ?>">
+                    <i class="fa-solid fa-file-signature"></i>
+                    <span class="nav-text">Approval PO Non-RAPBS</span>
+                </a>
+            </div>
+            <div class="nav-item">
                 <a href="<?= $baseUrl ?>/deputi/sdm-supervisi" class="nav-link <?= isNavActive('/deputi/sdm-supervisi', $currentPath) ?>">
                     <i class="fa-solid fa-users-gear"></i>
                     <span class="nav-text">SDM, 8 SNP &amp; Reward</span>
@@ -859,6 +865,12 @@ if (!function_exists('isNavActive')) {
                 <a href="<?= $baseUrl ?>/sarpras/po" class="nav-link <?= isNavActive('/sarpras/po', $currentPath) ?>">
                     <i class="fa-solid fa-file-signature"></i>
                     <span class="nav-text">Approval Permintaan Sarpras (PO)</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/settings/smtp-kepsek" class="nav-link <?= isNavActive('/settings/smtp-kepsek', $currentPath) ?>">
+                    <i class="fa-solid fa-envelope-circle-check"></i>
+                    <span class="nav-text">Pengaturan SMTP (PO)</span>
                 </a>
             </div>
             <div class="nav-item">

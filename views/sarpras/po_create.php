@@ -163,9 +163,11 @@ $initialUnitId = (int)($unit['id'] ?? 2);
                             <th style="padding: 12px 10px; min-width: 220px;">Pilih Aset / Deskripsi Item *</th>
                             <th style="padding: 12px 10px; min-width: 120px;">Size / Spesifikasi *</th>
                             <th style="padding: 12px 10px; width: 85px;">RAPBS *</th>
+                            <th style="padding: 12px 10px; min-width: 210px;">Pos / Item RAPBS Unit *</th>
                             <th style="padding: 12px 10px; width: 90px;">Satuan *</th>
                             <th style="padding: 12px 10px; width: 100px; text-align: center;">Posisi Stok *</th>
                             <th style="padding: 12px 10px; width: 80px; text-align: center;">ORDER *</th>
+                            <th style="padding: 12px 10px; min-width: 145px;">Anggaran Satuan (Rp) *</th>
                             <th style="padding: 12px 10px; min-width: 145px;">Waktu Pengadaan *</th>
                             <th style="padding: 12px 10px; min-width: 150px;">Beban/Sub Unit *</th>
                             <th style="padding: 12px 10px; min-width: 150px;">Kategori / Tipe *</th>
@@ -189,10 +191,18 @@ $initialUnitId = (int)($unit['id'] ?? 2);
                                 <input type="text" name="specs[0]" class="form-control" placeholder="Size / Spek *" required style="font-size: 13px;">
                             </td>
                             <td style="padding: 10px 6px;">
-                                <select name="rapbs[0]" class="form-control" required style="font-size: 12px; padding: 6px 4px;">
+                                <select name="rapbs[0]" class="form-control rapbs-mode-select" onchange="onRapbsModeChange(this)" required style="font-size: 12px; padding: 6px 4px;">
                                     <option value="YA" selected>YA</option>
                                     <option value="TIDAK">TIDAK</option>
                                 </select>
+                            </td>
+                            <td style="padding: 10px 6px;">
+                                <select name="rapbs_item_id[0]" class="form-control rapbs-item-select" onchange="recalculatePoBudget()" required style="font-size: 11.5px; padding: 6px 4px;">
+                                    <!-- Opsi pos RAPBS unit terisi otomatis -->
+                                </select>
+                                <div class="non-rapbs-badge" style="display: none; font-size: 11px; color: #92400e; background: #fef3c7; border: 1px solid #fde68a; border-radius: 6px; padding: 5px 8px; font-weight: 600;">
+                                    <i class="fa-solid fa-circle-info me-1"></i> Non-RAPBS: Diajukan ke Deputi &amp; Dir. Pendidikan
+                                </div>
                             </td>
                             <td style="padding: 10px 6px;">
                                 <input type="text" name="unit_of_measure[0]" class="form-control" value="unit" placeholder="unit/pcs *" required style="font-size: 12px;">
@@ -202,7 +212,11 @@ $initialUnitId = (int)($unit['id'] ?? 2);
                                 <div class="stock-info-label" style="font-size: 10px; color: #0d9488; text-align: center; margin-top: 3px; font-weight: 600;"></div>
                             </td>
                             <td style="padding: 10px 6px;">
-                                <input type="number" name="quantity_ordered[0]" class="form-control" value="1" min="1" required style="font-size: 13px; font-weight: 700; text-align: center;">
+                                <input type="number" name="quantity_ordered[0]" class="form-control qty-order-input" value="1" min="1" oninput="recalculatePoBudget()" required style="font-size: 13px; font-weight: 700; text-align: center;">
+                            </td>
+                            <td style="padding: 10px 6px;">
+                                <input type="number" name="estimated_unit_price[0]" class="form-control est-price-input" min="1" step="1" placeholder="Rp..." oninput="recalculatePoBudget()" required style="font-size: 12.5px; font-weight: 700;">
+                                <div class="row-subtotal-label" style="font-size: 10.5px; color: #0f766e; margin-top: 3px; font-weight: 700;">Subtotal: Rp 0</div>
                             </td>
                             <td style="padding: 10px 6px;">
                                 <input type="date" name="procurement_time[0]" class="form-control" value="<?= date('Y-m-d', strtotime('+14 days')) ?>" required style="font-size: 12px;">
@@ -240,6 +254,20 @@ $initialUnitId = (int)($unit['id'] ?? 2);
         </div>
     </div>
 
+    <!-- RINGKASAN ANGGARAN & PERINGATAN OVER-BUDGET -->
+    <div id="poBudgetSummaryBar" style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 16px 20px; margin-bottom: 24px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+            <div style="font-size: 14px; font-weight: 700; color: #0f172a;">
+                <i class="fa-solid fa-calculator text-primary me-1"></i> Total Estimasi Anggaran PO:
+                <span id="poGrandTotalText" style="color: #0f766e; font-size: 16px;">Rp 0</span>
+            </div>
+            <div id="poNonRapbsNotice" style="display: none; background: #fef3c7; border: 1px solid #fde68a; color: #92400e; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 700;">
+                <i class="fa-solid fa-route me-1"></i> Terdapat item Non-RAPBS: PO akan melewati persetujuan tambahan Deputi Pendidikan &rarr; Direktur Pendidikan.
+            </div>
+        </div>
+        <div id="poOverBudgetAlert" style="display: none; margin-top: 12px; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 12px 14px; border-radius: 8px; font-size: 13px; font-weight: 700;"></div>
+    </div>
+
     <!-- CATATAN KHUSUS -->
     <div class="card" style="margin-bottom: 24px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; border-radius: 12px;">
         <div class="card-body" style="padding: 20px;">
@@ -254,7 +282,7 @@ $initialUnitId = (int)($unit['id'] ?? 2);
             </div>
             <div style="display: flex; gap: 10px;">
                 <a href="<?= $baseUrl ?>/sarpras/po" class="btn btn-outline">Batal</a>
-                <button type="submit" class="btn btn-primary" style="padding: 10px 24px; font-weight: 700; font-size: 14px;">
+                <button type="submit" id="poSubmitBtn" class="btn btn-primary" style="padding: 10px 24px; font-weight: 700; font-size: 14px;">
                     <i class="fa-solid fa-paper-plane me-1"></i> Kirim Formulir PO ke Kepala Sekolah
                 </button>
             </div>
@@ -267,6 +295,7 @@ let rowIndex = 1;
 const assetsByUnit = <?= json_encode($assetsByUnit, JSON_UNESCAPED_UNICODE) ?>;
 const locationsByUnit = <?= json_encode($locationsByUnit, JSON_UNESCAPED_UNICODE) ?>;
 const subUnitsByUnit = <?= json_encode($subUnitsByUnit, JSON_UNESCAPED_UNICODE) ?>;
+const rapbsByUnit = <?= json_encode($rapbsByUnit ?? [], JSON_UNESCAPED_UNICODE) ?>;
 const categories = <?= json_encode($categories, JSON_UNESCAPED_UNICODE) ?>;
 
 const categoryOptionsHtml = `
@@ -309,6 +338,110 @@ function getAssetOptionsHtml(unitId) {
     return html;
 }
 
+function formatRupiahJs(num) {
+    return 'Rp ' + Math.round(num || 0).toLocaleString('id-ID');
+}
+
+function getRapbsOptionsHtml(unitId) {
+    const items = rapbsByUnit[unitId] || [];
+    let html = `<option value="">-- Pilih Pos RAPBS Unit --</option>`;
+    if (items.length === 0) {
+        html += `<option value="" disabled>(Belum ada item RAPBS di unit &amp; TA aktif — pilih RAPBS: TIDAK jika Non-RAPBS)</option>`;
+    } else {
+        items.forEach(it => {
+            const rem = Math.max(0, parseFloat(it.remaining_amount) || 0);
+            const st = it.header_status ? ` [${it.header_status}]` : '';
+            html += `<option value="${it.id}" data-remaining="${rem}" data-pos="${escapeHtml(it.pos_code)}" data-ket="${escapeHtml(it.keterangan)}">[Pos ${escapeHtml(it.pos_code)}] ${escapeHtml(it.keterangan)}${escapeHtml(st)} — Sisa: ${formatRupiahJs(rem)}</option>`;
+        });
+    }
+    return html;
+}
+
+function onRapbsModeChange(selectEl) {
+    const row = selectEl.closest('.item-row');
+    if (!row) return;
+    const rapbsSelect = row.querySelector('.rapbs-item-select');
+    const nonRapbsBadge = row.querySelector('.non-rapbs-badge');
+    if (selectEl.value === 'TIDAK') {
+        if (rapbsSelect) {
+            rapbsSelect.style.display = 'none';
+            rapbsSelect.required = false;
+            rapbsSelect.value = '';
+        }
+        if (nonRapbsBadge) nonRapbsBadge.style.display = 'block';
+    } else {
+        if (rapbsSelect) {
+            rapbsSelect.style.display = 'block';
+            rapbsSelect.required = true;
+        }
+        if (nonRapbsBadge) nonRapbsBadge.style.display = 'none';
+    }
+    recalculatePoBudget();
+}
+
+function recalculatePoBudget() {
+    let grandTotal = 0;
+    let hasNonRapbs = false;
+    const requestedPerRapbs = {};
+
+    document.querySelectorAll('#itemsTbody .item-row').forEach(row => {
+        const qty = parseInt(row.querySelector('.qty-order-input')?.value || 0, 10) || 0;
+        const price = parseFloat(row.querySelector('.est-price-input')?.value || 0) || 0;
+        const sub = qty * price;
+        grandTotal += sub;
+
+        const subLbl = row.querySelector('.row-subtotal-label');
+        if (subLbl) subLbl.textContent = 'Subtotal: ' + formatRupiahJs(sub);
+
+        const mode = row.querySelector('.rapbs-mode-select')?.value || 'YA';
+        if (mode === 'TIDAK') {
+            hasNonRapbs = true;
+        } else {
+            const rSel = row.querySelector('.rapbs-item-select');
+            const opt = rSel && rSel.selectedIndex >= 0 ? rSel.options[rSel.selectedIndex] : null;
+            if (rSel && rSel.value && opt) {
+                const rid = rSel.value;
+                const rem = parseFloat(opt.dataset.remaining || 0) || 0;
+                const pos = opt.dataset.pos || '';
+                const ket = opt.dataset.ket || '';
+                if (!requestedPerRapbs[rid]) {
+                    requestedPerRapbs[rid] = { pos, ket, rem, total: 0 };
+                }
+                requestedPerRapbs[rid].total += sub;
+            }
+        }
+    });
+
+    const grandEl = document.getElementById('poGrandTotalText');
+    if (grandEl) grandEl.textContent = formatRupiahJs(grandTotal);
+
+    const nonRapbsNotice = document.getElementById('poNonRapbsNotice');
+    if (nonRapbsNotice) nonRapbsNotice.style.display = hasNonRapbs ? 'inline-block' : 'none';
+
+    const overWarnings = [];
+    Object.values(requestedPerRapbs).forEach(entry => {
+        if (entry.total > entry.rem + 0.01) {
+            overWarnings.push(`Pos ${entry.pos} (${entry.ket}): pengajuan ${formatRupiahJs(entry.total)} melebihi sisa RAPBS ${formatRupiahJs(entry.rem)}.`);
+        }
+    });
+
+    const alertEl = document.getElementById('poOverBudgetAlert');
+    const submitBtn = document.getElementById('poSubmitBtn');
+    if (overWarnings.length > 0) {
+        if (alertEl) {
+            alertEl.style.display = 'block';
+            alertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i> OVER BUDGET — Tidak Dapat Diajukan:<ul style="margin:6px 0 0 18px;padding:0;">${overWarnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`;
+        }
+        if (submitBtn) submitBtn.disabled = true;
+    } else {
+        if (alertEl) {
+            alertEl.style.display = 'none';
+            alertEl.innerHTML = '';
+        }
+        if (submitBtn) submitBtn.disabled = false;
+    }
+}
+
 function getCostBurdenOptionsHtml(unitId) {
     const subUnits = subUnitsByUnit[unitId] || [];
     let html = '';
@@ -340,11 +473,17 @@ function updateDeliveryLocations(unitId) {
 function updateAllRowsForUnit(unitId) {
     const assetOptions = getAssetOptionsHtml(unitId);
     const costBurdenOptions = getCostBurdenOptionsHtml(unitId);
+    const rapbsOptions = getRapbsOptionsHtml(unitId);
 
     document.querySelectorAll('#itemsTbody .item-row').forEach(row => {
         const assetSelect = row.querySelector('.asset-select');
         if (assetSelect) {
             assetSelect.innerHTML = assetOptions;
+        }
+
+        const rapbsSelect = row.querySelector('.rapbs-item-select');
+        if (rapbsSelect) {
+            rapbsSelect.innerHTML = rapbsOptions;
         }
 
         const costSelect = row.querySelector('.cost-burden-select');
@@ -358,6 +497,7 @@ function updateAllRowsForUnit(unitId) {
             customCost.value = '';
         }
     });
+    recalculatePoBudget();
 }
 
 function onUnitChanged(unitId) {
@@ -456,6 +596,7 @@ function addItemRow() {
     const unitId = getCurrentUnitId();
     const assetOptions = getAssetOptionsHtml(unitId);
     const costBurdenOptions = getCostBurdenOptionsHtml(unitId);
+    const rapbsOptions = getRapbsOptionsHtml(unitId);
 
     tr.innerHTML = `
         <td class="row-number" style="text-align: center; font-weight: 700; color: #64748b; padding: 10px 4px;">${tbody.children.length + 1}</td>
@@ -471,10 +612,18 @@ function addItemRow() {
             <input type="text" name="specs[${rowIndex}]" class="form-control" placeholder="Size / Spek *" required style="font-size: 13px;">
         </td>
         <td style="padding: 10px 6px;">
-            <select name="rapbs[${rowIndex}]" class="form-control" required style="font-size: 12px; padding: 6px 4px;">
+            <select name="rapbs[${rowIndex}]" class="form-control rapbs-mode-select" onchange="onRapbsModeChange(this)" required style="font-size: 12px; padding: 6px 4px;">
                 <option value="YA" selected>YA</option>
                 <option value="TIDAK">TIDAK</option>
             </select>
+        </td>
+        <td style="padding: 10px 6px;">
+            <select name="rapbs_item_id[${rowIndex}]" class="form-control rapbs-item-select" onchange="recalculatePoBudget()" required style="font-size: 11.5px; padding: 6px 4px;">
+                ${rapbsOptions}
+            </select>
+            <div class="non-rapbs-badge" style="display: none; font-size: 11px; color: #92400e; background: #fef3c7; border: 1px solid #fde68a; border-radius: 6px; padding: 5px 8px; font-weight: 600;">
+                <i class="fa-solid fa-circle-info me-1"></i> Non-RAPBS: Diajukan ke Deputi &amp; Dir. Pendidikan
+            </div>
         </td>
         <td style="padding: 10px 6px;">
             <input type="text" name="unit_of_measure[${rowIndex}]" class="form-control" value="unit" placeholder="unit/pcs *" required style="font-size: 12px;">
@@ -484,7 +633,11 @@ function addItemRow() {
             <div class="stock-info-label" style="font-size: 10px; color: #0d9488; text-align: center; margin-top: 3px; font-weight: 600;"></div>
         </td>
         <td style="padding: 10px 6px;">
-            <input type="number" name="quantity_ordered[${rowIndex}]" class="form-control" value="1" min="1" required style="font-size: 13px; font-weight: 700; text-align: center;">
+            <input type="number" name="quantity_ordered[${rowIndex}]" class="form-control qty-order-input" value="1" min="1" oninput="recalculatePoBudget()" required style="font-size: 13px; font-weight: 700; text-align: center;">
+        </td>
+        <td style="padding: 10px 6px;">
+            <input type="number" name="estimated_unit_price[${rowIndex}]" class="form-control est-price-input" min="1" step="1" placeholder="Rp..." oninput="recalculatePoBudget()" required style="font-size: 12.5px; font-weight: 700;">
+            <div class="row-subtotal-label" style="font-size: 10.5px; color: #0f766e; margin-top: 3px; font-weight: 700;">Subtotal: Rp 0</div>
         </td>
         <td style="padding: 10px 6px;">
             <input type="date" name="procurement_time[${rowIndex}]" class="form-control" value="<?= date('Y-m-d', strtotime('+14 days')) ?>" required style="font-size: 12px;">
@@ -528,6 +681,7 @@ function removeRow(btn) {
     const tr = btn.closest('tr');
     tr.remove();
     renumberRows();
+    recalculatePoBudget();
 }
 
 function renumberRows() {

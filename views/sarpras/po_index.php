@@ -71,6 +71,8 @@ $role = $access['activeRole'];
                 <select name="status" class="form-control" onchange="this.form.submit()">
                     <option value="">Semua Status</option>
                     <option value="Menunggu_Kepsek" <?= ($statusFilter === 'Menunggu_Kepsek') ? 'selected' : '' ?>>Menunggu Kepala Sekolah</option>
+                    <option value="Menunggu_Deputi_Pendidikan" <?= ($statusFilter === 'Menunggu_Deputi_Pendidikan') ? 'selected' : '' ?>>Menunggu Deputi Pendidikan (Non-RAPBS)</option>
+                    <option value="Menunggu_Direktur_Pendidikan" <?= ($statusFilter === 'Menunggu_Direktur_Pendidikan') ? 'selected' : '' ?>>Menunggu Direktur Pendidikan (Non-RAPBS)</option>
                     <option value="Menunggu_Direktur_Pengadaan" <?= ($statusFilter === 'Menunggu_Direktur_Pengadaan') ? 'selected' : '' ?>>Menunggu Direktur Pengadaan</option>
                     <option value="Menunggu_Direktur_Sarpras" <?= ($statusFilter === 'Menunggu_Direktur_Sarpras') ? 'selected' : '' ?>>Menunggu Direktur Sarpras (Kontraktor)</option>
                     <option value="Disetujui" <?= ($statusFilter === 'Disetujui') ? 'selected' : '' ?>>Disetujui (Siap Realisasi)</option>
@@ -128,6 +130,19 @@ $role = $access['activeRole'];
                                         <?= SecurityHelper::escape($o['po_number']) ?>
                                     </div>
                                     <div style="font-size: 11px; color: #64748b;">Oleh: <?= SecurityHelper::escape($o['requested_by_name']) ?></div>
+                                    <?php if (!empty($o['has_non_rapbs'])): ?>
+                                        <span class="badge" style="background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; font-size: 10px; margin-top: 3px;">
+                                            <i class="fa-solid fa-route me-1"></i> Non-RAPBS
+                                        </span>
+                                    <?php endif; ?>
+                                    <?php if ((float)($o['estimated_grand_total'] ?? 0) > 0 || (float)($o['actual_grand_total'] ?? 0) > 0): ?>
+                                        <div style="font-size: 10.5px; color: #475569; margin-top: 3px;">
+                                            Est: <strong><?= SecurityHelper::formatRupiah($o['estimated_grand_total'] ?? 0) ?></strong>
+                                            <?php if ((float)($o['actual_grand_total'] ?? 0) > 0): ?>
+                                                | Real: <strong style="color: #0f766e;"><?= SecurityHelper::formatRupiah($o['actual_grand_total']) ?></strong>
+                                            <?php endif; ?>
+                                        </div>
+                                    <?php endif; ?>
                                     <?php if ($revCount > 0): ?>
                                         <span class="badge" style="background: #fef3c7; color: #92400e; border: 1px solid #fde68a; font-size: 10px; margin-top: 3px;">
                                             <i class="fa-solid fa-pen-to-square me-1"></i> Dikoreksi Pengadaan (<?= $revCount ?>x)
@@ -175,6 +190,10 @@ $role = $access['activeRole'];
                                 <td style="padding: 12px 18px;">
                                     <?php if ($o['status'] === 'Menunggu_Kepsek'): ?>
                                         <span class="badge badge-warning" style="font-size: 11px;"><i class="fa-solid fa-hourglass-start me-1"></i> Menunggu Kepala Sekolah</span>
+                                    <?php elseif ($o['status'] === 'Menunggu_Deputi_Pendidikan'): ?>
+                                        <span class="badge" style="background: #ffedd5; color: #9a3412; border: 1px solid #fed7aa; font-size: 11px;"><i class="fa-solid fa-user-check me-1"></i> Menunggu Deputi (Non-RAPBS)</span>
+                                    <?php elseif ($o['status'] === 'Menunggu_Direktur_Pendidikan'): ?>
+                                        <span class="badge" style="background: #fce7f3; color: #9d174d; border: 1px solid #fbcfe8; font-size: 11px;"><i class="fa-solid fa-user-tie me-1"></i> Menunggu Dir. Pendidikan (Non-RAPBS)</span>
                                     <?php elseif ($o['status'] === 'Menunggu_Direktur_Pengadaan'): ?>
                                         <span class="badge" style="background: #e0e7ff; color: #3730a3; border: 1px solid #c7d2fe; font-size: 11px;"><i class="fa-solid fa-user-clock me-1"></i> Menunggu Dir. Pengadaan</span>
                                     <?php elseif ($o['status'] === 'Menunggu_Direktur_Sarpras'): ?>

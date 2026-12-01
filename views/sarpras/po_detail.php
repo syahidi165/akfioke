@@ -6,6 +6,7 @@ use App\Controllers\SarprasController;
 $role = $access['activeRole'];
 $status = $po['status'];
 $needsContractor = (int)$po['needs_contractor'];
+$hasNonRapbs = (int)($po['has_non_rapbs'] ?? 0);
 $poCategory = $po['po_category'] ?? 'Perawatan';
 $revisions = $revisions ?? [];
 $deputiCcList = $deputiCcList ?? [];
@@ -24,6 +25,21 @@ $canRevise = in_array($role, ['direktur_pengadaan', 'operator_yayasan'], true) &
                 <span class="badge" style="background: <?= ($poCategory === 'Peremajaan') ? '#ede9fe' : '#e0f2fe' ?>; color: <?= ($poCategory === 'Peremajaan') ? '#5b21b6' : '#0369a1' ?>; border: 1px solid <?= ($poCategory === 'Peremajaan') ? '#ddd6fe' : '#bae6fd' ?>; font-size: 13px; font-weight: 700; padding: 4px 10px;">
                     <i class="fa-solid fa-tag me-1"></i> <?= SecurityHelper::escape($poCategory) ?>
                 </span>
+                <?php if ($hasNonRapbs): ?>
+                    <span class="badge" style="background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; font-size: 12px; font-weight: 700; padding: 4px 10px;">
+                        <i class="fa-solid fa-route me-1"></i> Non-RAPBS (Deputi &rarr; Dir. Pendidikan)
+                    </span>
+                <?php endif; ?>
+                <?php if (!empty($po['kepsek_email_sent_at'])): ?>
+                    <span class="badge" style="background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; font-size: 12px; font-weight: 700; padding: 4px 10px;" title="Terkirim ke <?= SecurityHelper::escape($po['kepsek_email_sent_to'] ?? '') ?> pada <?= date('d/m/Y H:i', strtotime($po['kepsek_email_sent_at'])) ?> WIB">
+                        <i class="fa-solid fa-envelope-circle-check me-1"></i> Email Terkirim ke Dir. Pengadaan
+                    </span>
+                <?php endif; ?>
+                <?php if (!empty($po['rapbs_deducted_at'])): ?>
+                    <span class="badge" style="background: #dcfce7; color: #166534; border: 1px solid #86efac; font-size: 12px; font-weight: 700; padding: 4px 10px;">
+                        <i class="fa-solid fa-wallet me-1"></i> RAPBS Terpotong Otomatis
+                    </span>
+                <?php endif; ?>
                 <?php if (!empty($revisions)): ?>
                     <span class="badge" style="background: #fef3c7; color: #92400e; border: 1px solid #fde68a; font-size: 12px; font-weight: 700; padding: 4px 10px;">
                         <i class="fa-solid fa-pen-to-square me-1"></i> Dikoreksi Pengadaan (<?= count($revisions) ?>x)
@@ -32,6 +48,14 @@ $canRevise = in_array($role, ['direktur_pengadaan', 'operator_yayasan'], true) &
                 <?php if ($status === 'Menunggu_Kepsek'): ?>
                     <span class="badge badge-warning" style="font-size: 13px; font-weight: 700; padding: 4px 10px;">
                         <i class="fa-solid fa-hourglass-start me-1"></i> Menunggu Kepala Sekolah
+                    </span>
+                <?php elseif ($status === 'Menunggu_Deputi_Pendidikan'): ?>
+                    <span class="badge" style="background: #ffedd5; color: #9a3412; border: 1px solid #fed7aa; font-size: 13px; font-weight: 700; padding: 4px 10px;">
+                        <i class="fa-solid fa-user-check me-1"></i> Menunggu Deputi Pendidikan (Non-RAPBS)
+                    </span>
+                <?php elseif ($status === 'Menunggu_Direktur_Pendidikan'): ?>
+                    <span class="badge" style="background: #fce7f3; color: #9d174d; border: 1px solid #fbcfe8; font-size: 13px; font-weight: 700; padding: 4px 10px;">
+                        <i class="fa-solid fa-user-tie me-1"></i> Menunggu Direktur Pendidikan (Non-RAPBS)
                     </span>
                 <?php elseif ($status === 'Menunggu_Direktur_Pengadaan'): ?>
                     <span class="badge" style="background: #e0e7ff; color: #3730a3; border: 1px solid #c7d2fe; font-size: 13px; font-weight: 700; padding: 4px 10px;">
@@ -117,6 +141,34 @@ $canRevise = in_array($role, ['direktur_pengadaan', 'operator_yayasan'], true) &
                     <?php endif; ?>
                 </div>
             </div>
+
+            <?php if ($hasNonRapbs): ?>
+                <?php $isDepApproved = !empty($po['approved_deputi_at']); ?>
+                <div style="padding: 14px; background: <?= $isDepApproved ? '#f0fdf4' : '#fff7ed' ?>; border: 1px solid <?= $isDepApproved ? '#bbf7d0' : '#fed7aa' ?>; border-radius: 10px;">
+                    <div style="font-size: 11px; text-transform: uppercase; font-weight: 700; color: <?= $isDepApproved ? '#166534' : '#9a3412' ?>; display: flex; align-items: center; gap: 6px;">
+                        <i class="fa-solid <?= $isDepApproved ? 'fa-circle-check' : 'fa-user-check' ?>"></i> Non-RAPBS: Deputi Pendidikan
+                    </div>
+                    <div style="font-size: 13px; font-weight: 700; color: #0f172a; margin-top: 6px;">
+                        <?= $isDepApproved ? SecurityHelper::escape($po['approved_deputi_name']) : 'Menunggu Persetujuan' ?>
+                    </div>
+                    <div style="font-size: 11px; color: #64748b; margin-top: 4px;">
+                        <?= $isDepApproved ? '<i class="fa-solid fa-clock me-1"></i> ' . date('d/m/Y H:i', strtotime($po['approved_deputi_at'])) . ' WIB' : 'Persetujuan tambahan' ?>
+                    </div>
+                </div>
+
+                <?php $isDirPendApproved = !empty($po['approved_dir_pendidikan_at']); ?>
+                <div style="padding: 14px; background: <?= $isDirPendApproved ? '#f0fdf4' : '#fdf2f8' ?>; border: 1px solid <?= $isDirPendApproved ? '#bbf7d0' : '#fbcfe8' ?>; border-radius: 10px;">
+                    <div style="font-size: 11px; text-transform: uppercase; font-weight: 700; color: <?= $isDirPendApproved ? '#166534' : '#9d174d' ?>; display: flex; align-items: center; gap: 6px;">
+                        <i class="fa-solid <?= $isDirPendApproved ? 'fa-circle-check' : 'fa-user-tie' ?>"></i> Non-RAPBS: Dir. Pendidikan
+                    </div>
+                    <div style="font-size: 13px; font-weight: 700; color: #0f172a; margin-top: 6px;">
+                        <?= $isDirPendApproved ? SecurityHelper::escape($po['approved_dir_pendidikan_name']) : 'Menunggu Persetujuan' ?>
+                    </div>
+                    <div style="font-size: 11px; color: #64748b; margin-top: 4px;">
+                        <?= $isDirPendApproved ? '<i class="fa-solid fa-clock me-1"></i> ' . date('d/m/Y H:i', strtotime($po['approved_dir_pendidikan_at'])) . ' WIB' : 'Persetujuan tambahan' ?>
+                    </div>
+                </div>
+            <?php endif; ?>
 
             <!-- Step 3: Direktur Pengadaan -->
             <?php $isPengadaanApproved = !empty($po['approved_pengadaan_at']); ?>
@@ -388,7 +440,69 @@ $canRevise = in_array($role, ['direktur_pengadaan', 'operator_yayasan'], true) &
                 </div>
                 <div style="display: flex; gap: 10px;">
                     <button type="submit" class="btn btn-success" style="font-weight: 700; padding: 8px 20px;">
-                        <i class="fa-solid fa-check me-1"></i> Setujui & Teruskan ke Direktur Pengadaan
+                        <i class="fa-solid fa-check me-1"></i> <?= $hasNonRapbs ? 'Setujui & Teruskan ke Deputi Pendidikan (Non-RAPBS)' : 'Setujui, Teruskan & Kirim Email ke Direktur Pengadaan' ?>
+                    </button>
+                    <button type="button" class="btn btn-danger" onclick="document.getElementById('rejectModal').style.display='flex'">
+                        <i class="fa-solid fa-ban me-1"></i> Tolak Permohonan
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+<?php endif; ?>
+
+<?php if ($status === 'Menunggu_Deputi_Pendidikan' && in_array($role, ['deputi_pendidikan', 'operator_yayasan'], true)): ?>
+    <div class="card" style="border: 2px solid #ea580c; border-radius: 12px; margin-bottom: 24px; box-shadow: 0 4px 12px rgba(234, 88, 12, 0.15);">
+        <div class="card-header" style="background: #ffedd5; padding: 16px 20px; border-bottom: 1px solid #fed7aa;">
+            <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: #9a3412; display: flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-user-check"></i> Persetujuan Tambahan Non-RAPBS: Deputi Pendidikan
+            </h3>
+        </div>
+        <div class="card-body" style="padding: 20px;">
+            <p style="margin: 0 0 16px 0; font-size: 13px; color: #7c2d12;">
+                PO ini memuat item <strong>Non-RAPBS</strong> (di luar pos anggaran RAPBS unit). Mohon persetujuan Deputi Pendidikan sebelum diteruskan ke Direktur Pendidikan.
+            </p>
+            <form method="POST" action="<?= $baseUrl ?>/sarpras/po/approve-deputi">
+                <?= $csrfField ?>
+                <input type="hidden" name="po_id" value="<?= $po['id'] ?>">
+                <div class="form-group" style="margin-bottom: 16px;">
+                    <label class="form-label" style="font-weight: 600; font-size: 13px; color: #334155;">Catatan Deputi Pendidikan (Opsional):</label>
+                    <textarea name="deputi_notes" class="form-control" rows="2" placeholder="Catatan kajian kebutuhan tambahan Non-RAPBS..."></textarea>
+                </div>
+                <div style="display: flex; gap: 10px;">
+                    <button type="submit" class="btn btn-success" style="font-weight: 700; padding: 8px 20px;">
+                        <i class="fa-solid fa-check me-1"></i> Setujui Non-RAPBS &amp; Teruskan ke Direktur Pendidikan
+                    </button>
+                    <button type="button" class="btn btn-danger" onclick="document.getElementById('rejectModal').style.display='flex'">
+                        <i class="fa-solid fa-ban me-1"></i> Tolak Permohonan
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+<?php endif; ?>
+
+<?php if ($status === 'Menunggu_Direktur_Pendidikan' && in_array($role, ['direktur_pendidikan', 'operator_yayasan'], true)): ?>
+    <div class="card" style="border: 2px solid #be185d; border-radius: 12px; margin-bottom: 24px; box-shadow: 0 4px 12px rgba(190, 24, 93, 0.15);">
+        <div class="card-header" style="background: #fce7f3; padding: 16px 20px; border-bottom: 1px solid #fbcfe8;">
+            <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: #9d174d; display: flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-user-tie"></i> Persetujuan Tambahan Non-RAPBS: Direktur Pendidikan
+            </h3>
+        </div>
+        <div class="card-body" style="padding: 20px;">
+            <p style="margin: 0 0 16px 0; font-size: 13px; color: #831843;">
+                Deputi Pendidikan telah menyetujui pengajuan Non-RAPBS ini. Setelah Anda setujui, PO akan otomatis diteruskan ke <strong>Direktur Pengadaan</strong> beserta pengiriman email resmi via SMTP Kepala Sekolah.
+            </p>
+            <form method="POST" action="<?= $baseUrl ?>/sarpras/po/approve-dir-pendidikan">
+                <?= $csrfField ?>
+                <input type="hidden" name="po_id" value="<?= $po['id'] ?>">
+                <div class="form-group" style="margin-bottom: 16px;">
+                    <label class="form-label" style="font-weight: 600; font-size: 13px; color: #334155;">Catatan Direktur Pendidikan (Opsional):</label>
+                    <textarea name="dir_pendidikan_notes" class="form-control" rows="2" placeholder="Catatan persetujuan anggaran tambahan Non-RAPBS..."></textarea>
+                </div>
+                <div style="display: flex; gap: 10px;">
+                    <button type="submit" class="btn btn-success" style="font-weight: 700; padding: 8px 20px;">
+                        <i class="fa-solid fa-check me-1"></i> Setujui Non-RAPBS &amp; Teruskan ke Direktur Pengadaan
                     </button>
                     <button type="button" class="btn btn-danger" onclick="document.getElementById('rejectModal').style.display='flex'">
                         <i class="fa-solid fa-ban me-1"></i> Tolak Permohonan
@@ -403,26 +517,86 @@ $canRevise = in_array($role, ['direktur_pengadaan', 'operator_yayasan'], true) &
     <div class="card" style="border: 2px solid #4338ca; border-radius: 12px; margin-bottom: 24px; box-shadow: 0 4px 12px rgba(67, 56, 202, 0.15);">
         <div class="card-header" style="background: #e0e7ff; padding: 16px 20px; border-bottom: 1px solid #c7d2fe;">
             <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: #3730a3; display: flex; align-items: center; gap: 8px;">
-                <i class="fa-solid fa-cart-flatbed"></i> Tindakan Persetujuan: Direktur Pengadaan (Yayasan)
+                <i class="fa-solid fa-cart-flatbed"></i> Tindakan Persetujuan &amp; Penetapan Harga Realistis: Direktur Pengadaan
             </h3>
         </div>
         <div class="card-body" style="padding: 20px;">
             <p style="margin: 0 0 16px 0; font-size: 13px; color: #312e81;">
-                Kepala Sekolah telah menyetujui PO ini. Sebagai Direktur Pengadaan, Anda berwenang memvalidasi anggaran dan jalur pengadaan barang.
+                Tetapkan <strong>Harga Realistis Satuan (Rp)</strong> untuk setiap item sebelum menyetujui PO. Jika total harga realistis melebihi sisa anggaran pos RAPBS unit, pengesahan akan ditahan.
                 <?php if ($needsContractor): ?>
                     <br><strong class="text-warning"><i class="fa-solid fa-triangle-exclamation"></i> PO ini memerlukan kontraktor/pengerjaan lanjutan, sehingga setelah disetujui akan diteruskan ke Direktur Sarpras.</strong>
                 <?php endif; ?>
             </p>
-            <form method="POST" action="<?= $baseUrl ?>/sarpras/po/approve-pengadaan">
+            <form method="POST" action="<?= $baseUrl ?>/sarpras/po/approve-pengadaan" id="approvePengadaanForm">
                 <?= $csrfField ?>
                 <input type="hidden" name="po_id" value="<?= $po['id'] ?>">
+
+                <div class="table-responsive" style="margin-bottom: 16px; border: 1px solid #c7d2fe; border-radius: 8px;">
+                    <table class="table" style="width: 100%; margin: 0; font-size: 12.5px;">
+                        <thead>
+                            <tr style="background: #eef2ff; color: #312e81;">
+                                <th style="padding: 8px 10px;">Item</th>
+                                <th style="padding: 8px 10px;">Pos RAPBS &amp; Sisa</th>
+                                <th style="padding: 8px 10px; text-align: center;">Qty</th>
+                                <th style="padding: 8px 10px; text-align: right;">Estimasi Sarpras</th>
+                                <th style="padding: 8px 10px; min-width: 170px;">Harga Realistis Satuan (Rp) <span class="text-danger">*</span></th>
+                                <th style="padding: 8px 10px; text-align: right;">Subtotal Realistis</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($items as $it): ?>
+                                <?php
+                                    $itId = (int)$it['id'];
+                                    $qty = max(1, (int)$it['quantity_ordered']);
+                                    $estUnit = (float)($it['estimated_unit_price'] ?? 0);
+                                    $initReal = ((float)($it['actual_unit_price'] ?? 0) > 0) ? (float)$it['actual_unit_price'] : $estUnit;
+                                    $remRapbs = ((float)($it['rapbs_plan_amount'] ?? 0) - (float)($it['rapbs_real_amount'] ?? 0));
+                                ?>
+                                <tr class="pengadaan-price-row"
+                                    data-qty="<?= $qty ?>"
+                                    data-rapbs="<?= SecurityHelper::escape($it['rapbs']) ?>"
+                                    data-rapbs-id="<?= (int)($it['rapbs_item_id'] ?? 0) ?>"
+                                    data-pos="<?= SecurityHelper::escape($it['rapbs_item_pos_code'] ?? $it['rapbs_pos_code'] ?? '-') ?>"
+                                    data-ket="<?= SecurityHelper::escape($it['rapbs_keterangan'] ?? '-') ?>"
+                                    data-rem="<?= max(0, $remRapbs) ?>">
+                                    <td style="padding: 8px 10px; font-weight: 700;"><?= (int)$it['item_no'] ?>. <?= SecurityHelper::escape($it['description']) ?></td>
+                                    <td style="padding: 8px 10px;">
+                                        <?php if ($it['rapbs'] === 'YA' && !empty($it['rapbs_item_id'])): ?>
+                                            <div><strong>Pos <?= SecurityHelper::escape($it['rapbs_item_pos_code'] ?? $it['rapbs_pos_code'] ?? '-') ?></strong> — <?= SecurityHelper::escape($it['rapbs_keterangan'] ?? '-') ?></div>
+                                            <div style="font-size: 11px; color: #0f766e;">Sisa Anggaran: <strong><?= SecurityHelper::formatRupiah(max(0, $remRapbs)) ?></strong></div>
+                                        <?php else: ?>
+                                            <span class="badge" style="background: #ffedd5; color: #9a3412; font-size: 11px;">Non-RAPBS</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td style="padding: 8px 10px; text-align: center; font-weight: 700;"><?= $qty ?> <?= SecurityHelper::escape($it['unit_of_measure']) ?></td>
+                                    <td style="padding: 8px 10px; text-align: right; color: #475569;"><?= SecurityHelper::formatRupiah($estUnit) ?></td>
+                                    <td style="padding: 8px 10px;">
+                                        <input type="number" name="actual_unit_price[<?= $itId ?>]" class="form-control actual-unit-price-input" value="<?= (int)round($initReal) ?>" min="1" step="1" oninput="recalcPengadaanApproval()" required style="font-weight: 700;">
+                                    </td>
+                                    <td class="pengadaan-row-sub" style="padding: 8px 10px; text-align: right; font-weight: 800; color: #3730a3;">
+                                        <?= SecurityHelper::formatRupiah($qty * $initReal) ?>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                        <tfoot>
+                            <tr style="background: #eef2ff; font-weight: 800;">
+                                <td colspan="5" style="padding: 10px; text-align: right;">TOTAL HARGA REALISTIS PO:</td>
+                                <td id="pengadaanGrandTotal" style="padding: 10px; text-align: right; color: #3730a3; font-size: 14px;">Rp 0</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+
+                <div id="pengadaanOverBudgetAlert" style="display: none; margin-bottom: 14px; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 10px 14px; border-radius: 8px; font-size: 12.5px; font-weight: 700;"></div>
+
                 <div class="form-group" style="margin-bottom: 16px;">
                     <label class="form-label" style="font-weight: 600; font-size: 13px; color: #334155;">Catatan Direktur Pengadaan (Opsional):</label>
-                    <textarea name="pengadaan_notes" class="form-control" rows="2" placeholder="Catatan supplier, vendor, estimasi anggaran..."></textarea>
+                    <textarea name="pengadaan_notes" class="form-control" rows="2" placeholder="Catatan supplier, vendor, keterangan harga realistis..."></textarea>
                 </div>
                 <div style="display: flex; gap: 10px;">
-                    <button type="submit" class="btn btn-success" style="font-weight: 700; padding: 8px 20px;">
-                        <i class="fa-solid fa-check me-1"></i> <?= $needsContractor ? 'Setujui & Teruskan ke Direktur Sarpras' : 'Setujui Pengadaan (Siap Realisasi)' ?>
+                    <button type="submit" id="approvePengadaanBtn" class="btn btn-success" style="font-weight: 700; padding: 8px 20px;">
+                        <i class="fa-solid fa-check me-1"></i> <?= $needsContractor ? 'Setujui Harga Realistis & Teruskan ke Direktur Sarpras' : 'Setujui Harga Realistis (Siap Realisasi)' ?>
                     </button>
                     <button type="button" class="btn btn-danger" onclick="document.getElementById('rejectModal').style.display='flex'">
                         <i class="fa-solid fa-ban me-1"></i> Tolak Permohonan
@@ -431,6 +605,50 @@ $canRevise = in_array($role, ['direktur_pengadaan', 'operator_yayasan'], true) &
             </form>
         </div>
     </div>
+    <script>
+    function recalcPengadaanApproval() {
+        let grand = 0;
+        const perRapbs = {};
+        document.querySelectorAll('.pengadaan-price-row').forEach(row => {
+            const qty = parseInt(row.dataset.qty || '1', 10) || 1;
+            const inp = row.querySelector('.actual-unit-price-input');
+            const price = parseFloat(inp ? inp.value : '0') || 0;
+            const sub = qty * price;
+            grand += sub;
+            const subCell = row.querySelector('.pengadaan-row-sub');
+            if (subCell) subCell.textContent = 'Rp ' + Math.round(sub).toLocaleString('id-ID');
+
+            if (row.dataset.rapbs === 'YA' && parseInt(row.dataset.rapbsId || '0', 10) > 0) {
+                const rid = row.dataset.rapbsId;
+                const rem = parseFloat(row.dataset.rem || '0') || 0;
+                if (!perRapbs[rid]) perRapbs[rid] = { pos: row.dataset.pos, ket: row.dataset.ket, rem, total: 0 };
+                perRapbs[rid].total += sub;
+            }
+        });
+        const gtEl = document.getElementById('pengadaanGrandTotal');
+        if (gtEl) gtEl.textContent = 'Rp ' + Math.round(grand).toLocaleString('id-ID');
+
+        const errs = [];
+        Object.values(perRapbs).forEach(r => {
+            if (r.total > r.rem + 0.01) {
+                errs.push(`Pos ${r.pos} (${r.ket}): total realistis Rp ${Math.round(r.total).toLocaleString('id-ID')} melebihi sisa RAPBS Rp ${Math.round(r.rem).toLocaleString('id-ID')}.`);
+            }
+        });
+        const alertEl = document.getElementById('pengadaanOverBudgetAlert');
+        const btnEl = document.getElementById('approvePengadaanBtn');
+        if (errs.length > 0) {
+            if (alertEl) {
+                alertEl.style.display = 'block';
+                alertEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation me-1"></i> OVER BUDGET — Tidak Dapat Disetujui:<ul style="margin:4px 0 0 18px;padding:0;">' + errs.map(e => `<li>${e}</li>`).join('') + '</ul>';
+            }
+            if (btnEl) btnEl.disabled = true;
+        } else {
+            if (alertEl) { alertEl.style.display = 'none'; alertEl.innerHTML = ''; }
+            if (btnEl) btnEl.disabled = false;
+        }
+    }
+    document.addEventListener('DOMContentLoaded', recalcPengadaanApproval);
+    </script>
 <?php endif; ?>
 
 <?php if ($status === 'Menunggu_Direktur_Sarpras' && in_array($role, ['direktur_sarpras', 'operator_yayasan'], true)): ?>
@@ -609,9 +827,12 @@ $canRealize = ($status === 'Disetujui') && (
                         <th style="padding: 12px 14px;">Deskripsi / Merk / Etc</th>
                         <th style="padding: 12px 14px;">Size / Spesifikasi</th>
                         <th style="padding: 12px 14px; text-align: center; width: 70px;">RAPBS</th>
+                        <th style="padding: 12px 14px;">Pos RAPBS Unit</th>
                         <th style="padding: 12px 14px; text-align: center; width: 80px;">Satuan</th>
                         <th style="padding: 12px 14px; text-align: center; width: 85px;">Posisi Stok</th>
                         <th style="padding: 12px 14px; text-align: center; width: 85px;">ORDER</th>
+                        <th style="padding: 12px 14px; text-align: right;">Estimasi Sarpras</th>
+                        <th style="padding: 12px 14px; text-align: right;">Harga Realistis</th>
                         <th style="padding: 12px 14px;">Waktu Pengadaan</th>
                         <th style="padding: 12px 14px;">Beban / Sub Unit</th>
                         <th style="padding: 12px 14px;">Foto Referensi Barang</th>
@@ -620,10 +841,19 @@ $canRealize = ($status === 'Disetujui') && (
                 <tbody>
                     <?php if (empty($items)): ?>
                         <tr>
-                            <td colspan="10" style="text-align: center; padding: 24px; color: #64748b;">Tidak ada rincian item.</td>
+                            <td colspan="13" style="text-align: center; padding: 24px; color: #64748b;">Tidak ada rincian item.</td>
                         </tr>
                     <?php else: ?>
+                        <?php $sumEst = 0.0; $sumReal = 0.0; ?>
                         <?php foreach ($items as $item): ?>
+                            <?php
+                                $estUnit = (float)($item['estimated_unit_price'] ?? 0);
+                                $estTot = (float)($item['estimated_total_price'] ?? ($estUnit * (int)$item['quantity_ordered']));
+                                $realUnit = $item['actual_unit_price'] !== null ? (float)$item['actual_unit_price'] : null;
+                                $realTot = $item['actual_total_price'] !== null ? (float)$item['actual_total_price'] : null;
+                                $sumEst += $estTot;
+                                if ($realTot !== null) $sumReal += $realTot;
+                            ?>
                             <tr style="border-bottom: 1px solid #f1f5f9;">
                                 <td style="padding: 12px 14px; text-align: center; font-weight: 700; color: #64748b;">
                                     <?= (int)$item['item_no'] ?>
@@ -644,6 +874,16 @@ $canRealize = ($status === 'Disetujui') && (
                                         <?= SecurityHelper::escape($item['rapbs']) ?>
                                     </span>
                                 </td>
+                                <td style="padding: 12px 14px; font-size: 12px; color: #334155;">
+                                    <?php if ($item['rapbs'] === 'YA' && !empty($item['rapbs_item_id'])): ?>
+                                        <strong>Pos <?= SecurityHelper::escape($item['rapbs_item_pos_code'] ?? $item['rapbs_pos_code'] ?? '-') ?></strong>
+                                        <div style="font-size: 11px; color: #64748b;"><?= SecurityHelper::escape($item['rapbs_keterangan'] ?? '-') ?></div>
+                                    <?php elseif ($item['rapbs'] === 'TIDAK'): ?>
+                                        <span style="color: #c2410c; font-weight: 600;">Non-RAPBS</span>
+                                    <?php else: ?>
+                                        -
+                                    <?php endif; ?>
+                                </td>
                                 <td style="padding: 12px 14px; text-align: center; color: #64748b; font-size: 12px;">
                                     <?= SecurityHelper::escape($item['unit_of_measure']) ?>
                                 </td>
@@ -652,6 +892,22 @@ $canRealize = ($status === 'Disetujui') && (
                                 </td>
                                 <td style="padding: 12px 14px; text-align: center; font-weight: 800; color: #0f766e; font-size: 14px;">
                                     <?= (int)$item['quantity_ordered'] ?>
+                                </td>
+                                <td style="padding: 12px 14px; text-align: right; font-size: 12px; color: #334155;">
+                                    <?php if ($estUnit > 0): ?>
+                                        <div>@ <?= SecurityHelper::formatRupiah($estUnit) ?></div>
+                                        <strong style="color: #0f172a;"><?= SecurityHelper::formatRupiah($estTot) ?></strong>
+                                    <?php else: ?>
+                                        -
+                                    <?php endif; ?>
+                                </td>
+                                <td style="padding: 12px 14px; text-align: right; font-size: 12px;">
+                                    <?php if ($realUnit !== null): ?>
+                                        <div style="color: #475569;">@ <?= SecurityHelper::formatRupiah($realUnit) ?></div>
+                                        <strong style="color: #0f766e;"><?= SecurityHelper::formatRupiah($realTot) ?></strong>
+                                    <?php else: ?>
+                                        <span style="color: #94a3b8; font-style: italic;">Belum ditetapkan</span>
+                                    <?php endif; ?>
                                 </td>
                                 <td style="padding: 12px 14px; color: #475569; font-size: 12px;">
                                     <?= SecurityHelper::escape(SarprasController::formatProcurementDate($item['procurement_time'] ?? '')) ?>
@@ -671,6 +927,12 @@ $canRealize = ($status === 'Disetujui') && (
                                 </td>
                             </tr>
                         <?php endforeach; ?>
+                        <tr style="background: #f8fafc; font-weight: 800; border-top: 2px solid #cbd5e1;">
+                            <td colspan="8" style="padding: 12px 14px; text-align: right; color: #0f172a;">GRAND TOTAL ANGGARAN PO :</td>
+                            <td style="padding: 12px 14px; text-align: right; color: #334155;"><?= SecurityHelper::formatRupiah($sumEst) ?></td>
+                            <td style="padding: 12px 14px; text-align: right; color: #0f766e;"><?= $sumReal > 0 ? SecurityHelper::formatRupiah($sumReal) : '-' ?></td>
+                            <td colspan="3" style="padding: 12px 14px;"></td>
+                        </tr>
                     <?php endif; ?>
                 </tbody>
             </table>

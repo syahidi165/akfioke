@@ -321,6 +321,51 @@ $baseUrl = Auth::baseUrl();
     </div>
 </div>
 
+<?php if (!empty($poTransactions)): ?>
+    <div class="card" style="margin-top: 24px; border: 1px solid #cbd5e1; border-radius: 12px;">
+        <div class="card-header" style="background: #f0fdfa; border-bottom: 1px solid #99f6e4; padding: 14px 20px;">
+            <h3 class="card-title" style="margin: 0; font-size: 15px; font-weight: 800; color: #0f766e;">
+                <i class="fa-solid fa-receipt me-2"></i> Riwayat Realisasi Otomatis dari PO Sarpras
+            </h3>
+        </div>
+        <div class="card-body" style="padding: 0;">
+            <div class="table-responsive">
+                <table class="table" style="width: 100%; margin: 0; font-size: 13px;">
+                    <thead>
+                        <tr style="background: #f8fafc; color: #475569;">
+                            <th style="padding: 10px 14px;">Tanggal Realisasi</th>
+                            <th style="padding: 10px 14px;">No. PO</th>
+                            <th style="padding: 10px 14px;">Pos &amp; Item RAPBS</th>
+                            <th style="padding: 10px 14px;">Keterangan Barang</th>
+                            <th style="padding: 10px 14px; text-align: right;">Nominal Terpotong</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($poTransactions as $trx): ?>
+                            <tr>
+                                <td style="padding: 10px 14px; color: #64748b;"><?= date('d/m/Y H:i', strtotime($trx['created_at'])) ?> WIB</td>
+                                <td style="padding: 10px 14px;">
+                                    <a href="<?= $baseUrl ?>/sarpras/po/detail/<?= (int)$trx['po_id'] ?>" style="font-weight: 700; color: #0f766e;">
+                                        <?= SecurityHelper::escape($trx['po_number']) ?>
+                                    </a>
+                                </td>
+                                <td style="padding: 10px 14px;">
+                                    <strong>Pos <?= SecurityHelper::escape($trx['pos_code']) ?></strong>
+                                    <?= !empty($trx['rapbs_keterangan']) ? ' — ' . SecurityHelper::escape($trx['rapbs_keterangan']) : '' ?>
+                                </td>
+                                <td style="padding: 10px 14px;"><?= SecurityHelper::escape($trx['notes'] ?? '-') ?></td>
+                                <td style="padding: 10px 14px; text-align: right; font-weight: 800; color: #0f766e;">
+                                    Rp <?= number_format((float)$trx['amount'], 0, ',', '.') ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+<?php endif; ?>
+
 <!-- ========================================================================= -->
 <!-- MODAL TAMBAH ITEM ANGGARAN                                                 -->
 <!-- ========================================================================= -->

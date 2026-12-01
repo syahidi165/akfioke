@@ -5398,6 +5398,197 @@ class MasterController extends Controller {
         $this->redirect(Auth::baseUrl() . '/settings/smtp');
     }
 
+    // --- 8B. SETTING SMTP TERPISAH KEPALA SEKOLAH (KHUSUS PO KE DIREKTUR PENGADAAN) ---
+    private function ensureKepsekSmtpSchema(): void {
+        try {
+            $cols = [
+                'scope'              => "VARCHAR(40) NOT NULL DEFAULT 'tu_penagihan' AFTER `unit_id`",
+                'po_recipient_email' => "VARCHAR(255) NULL DEFAULT NULL AFTER `from_name`",
+            ];
+            foreach ($cols as $col => $def) {
+                $exists = Database::fetch(
+                    "SELECT COUNT(*) as c FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smtp_settings' AND COLUMN_NAME = ?",
+                    [$col]
+                );
+                if ((int)($exists['c'] ?? 0) === 0) {
+                    Database::execute("ALTER TABLE `smtp_settings` ADD COLUMN `{$col}` {$def}");
+                }
+            }
+        } catch (\Throwable $e) {
+            // Abaikan bila tidak ada privilege DDL di runtime
+        }
+    }
+
+    public function kepsekSmtpSettings(): void {
+        $this->requireRole(['kepala_sekolah', 'operator_yayasan']);
+        $this->ensureKepsekSmtpSchema();
+
+        $isYayasan = Auth::hasRole('operator_yayasan') && Auth::activeRoleName() === 'operator_yayasan';
+        $units = $isYayasan
+            ? Database::fetchAll("SELECT * FROM units WHERE is_active = 1 ORDER BY id ASC")
+            : Database::fetchAll("SELECT * FROM units WHERE id = ?", [Auth::unitId()]);
+
+        $unitId = $isYayasan
+            ? (int)($_GET['unit_id'] ?? ($units[0]['id'] ?? Auth::unitId()))
+            : (int)Auth::unitId();
+
+        $unit = Database::fetch("SELECT * FROM units WHERE id = ?", [$unitId]);
+        $smtp = Database::fetch(
+            "SELECT * FROM smtp_settings WHERE unit_id = ? AND scope = 'kepala_sekolah' LIMIT 1",
+            [$unitId]
+        );
+
+        $dirPengadaanEmails = Database::fetchAll(
+            "SELECT DISTINCT COALESCE(NULLIF(u.email,''), NULLIF(e.email,'')) as email, COALESCE(e.nama, u.full_name, u.username) as nama
+             FROM users u
+             JOIN user_roles ur ON u.id = ur.user_id
+             JOIN roles r ON ur.role_id = r.id
+             LEFT JOIN employees e ON e.user_id = u.id
+             WHERE r.name = 'direktur_pengadaan' AND u.is_active = 1"
+        );
+
+        $this->view('master/smtp_kepsek', [
+            'pageTitle'          => 'Pengaturan SMTP Kepala Sekolah (Email PO)',
+            'unit'               => $unit,
+            'units'              => $units,
+            'selectedUnitId'     => $unitId,
+            'isYayasan'          => $isYayasan,
+            'smtp'               => $smtp,
+            'dirPengadaanEmails' => $dirPengadaanEmails
+        ]);
+    }
+
+    public function saveKepsekSmtpSettings(): void {
+        $this->requireRole(['kepala_sekolah', 'operator_yayasan']);
+        $this->ensureKepsekSmtpSchema();
+
+        $isYayasan = Auth::hasRole('operator_yayasan') && Auth::activeRoleName() === 'operator_yayasan';
+        $unitId = $isYayasan ? (int)($_POST['unit_id'] ?? Auth::unitId()) : (int)Auth::unitId();
+
+        $host = trim($_POST['host'] ?? '');
+        $port = (int)($_POST['port'] ?? 587);
+        $username = trim($_POST['username'] ?? '');
+        $password = trim($_POST['password'] ?? '');
+        $encryption = trim($_POST['encryption'] ?? 'tls');
+        $fromEmail = trim($_POST['from_email'] ?? $username);
+        $fromName = trim($_POST['from_name'] ?? 'Kepala Sekolah');
+        $poRecipientEmail = trim($_POST['po_recipient_email'] ?? '');
+
+        if ($host === '' || $username === '') {
+            $this->setFlash('danger', 'Host SMTP dan Username/Email pengirim wajib diisi.');
+            $this->redirect(Auth::baseUrl() . '/settings/smtp-kepsek?unit_id=' . $unitId);
+            return;
+        }
+
+        $existing = Database::fetch(
+            "SELECT * FROM smtp_settings WHERE unit_id = ? AND scope = 'kepala_sekolah' LIMIT 1",
+            [$unitId]
+        );
+
+        if ($existing) {
+            $encPass = $password !== '' ? SecurityHelper::encrypt($password) : $existing['password'];
+            Database::execute(
+                "UPDATE smtp_settings
+                 SET host = ?, port = ?, username = ?, password = ?, encryption = ?,
+                     from_email = ?, from_name = ?, po_recipient_email = ?, updated_at = NOW()
+                 WHERE id = ?",
+                [$host, $port, $username, $encPass, $encryption, $fromEmail ?: $username, $fromName, $poRecipientEmail, $existing['id']]
+            );
+        } else {
+            if ($password === '') {
+                $this->setFlash('danger', 'Password / App Password SMTP wajib diisi saat konfigurasi pertama kali.');
+                $this->redirect(Auth::baseUrl() . '/settings/smtp-kepsek?unit_id=' . $unitId);
+                return;
+            }
+            $encPass = SecurityHelper::encrypt($password);
+            Database::execute(
+                "INSERT INTO smtp_settings (unit_id, scope, host, port, username, password, encryption, from_email, from_name, po_recipient_email)
+                 VALUES (?, 'kepala_sekolah', ?, ?, ?, ?, ?, ?, ?, ?)",
+                [$unitId, $host, $port, $username, $encPass, $encryption, $fromEmail ?: $username, $fromName, $poRecipientEmail]
+            );
+        }
+
+        AuditLog::log('UPDATE_KEPSEK_SMTP_SETTINGS', 'smtp_settings', $unitId, null, [
+            'host'               => $host,
+            'from_email'         => $fromEmail ?: $username,
+            'po_recipient_email' => $poRecipientEmail
+        ]);
+
+        $this->setFlash('success', 'Konfigurasi SMTP Kepala Sekolah (khusus PO) berhasil disimpan terpisah dari SMTP TU & Penagihan.');
+        $this->redirect(Auth::baseUrl() . '/settings/smtp-kepsek?unit_id=' . $unitId);
+    }
+
+    public function testKepsekSmtp(): void {
+        $this->requireRole(['kepala_sekolah', 'operator_yayasan']);
+        $this->ensureKepsekSmtpSchema();
+
+        $isYayasan = Auth::hasRole('operator_yayasan') && Auth::activeRoleName() === 'operator_yayasan';
+        $unitId = $isYayasan ? (int)($_POST['unit_id'] ?? Auth::unitId()) : (int)Auth::unitId();
+        $targetEmail = trim($_POST['test_email'] ?? '');
+
+        $unit = Database::fetch("SELECT * FROM units WHERE id = ?", [$unitId]);
+        $smtp = Database::fetch(
+            "SELECT * FROM smtp_settings WHERE unit_id = ? AND scope = 'kepala_sekolah' LIMIT 1",
+            [$unitId]
+        );
+
+        if ($targetEmail === '' || !$smtp || empty($smtp['host'])) {
+            $this->setFlash('danger', 'Konfigurasi SMTP Kepala Sekolah belum lengkap atau email tujuan uji coba kosong.');
+            $this->redirect(Auth::baseUrl() . '/settings/smtp-kepsek?unit_id=' . $unitId);
+            return;
+        }
+
+        $mail = new PHPMailer(true);
+        try {
+            $mail->isSMTP();
+            $mail->Host       = trim($smtp['host']);
+            $mail->SMTPAuth   = true;
+            $mail->Username   = trim($smtp['username']);
+            $mail->Password   = SecurityHelper::decrypt($smtp['password']) ?: ($smtp['password'] ?? '');
+            $mail->Timeout    = 25;
+            $mail->CharSet    = 'UTF-8';
+
+            $port = (int)($smtp['port'] ?: 587);
+            $enc  = strtolower(trim($smtp['encryption'] ?? ''));
+            if ($enc === 'ssl' || $port === 465) {
+                $mail->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
+                $mail->Port       = $port ?: 465;
+            } elseif ($enc === 'tls' || $port === 587) {
+                $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
+                $mail->Port       = $port ?: 587;
+            } else {
+                $mail->SMTPSecure  = false;
+                $mail->SMTPAutoTLS = false;
+                $mail->Port        = $port ?: 25;
+            }
+
+            $mail->SMTPOptions = [
+                'ssl' => [
+                    'verify_peer'       => false,
+                    'verify_peer_name'  => false,
+                    'allow_self_signed' => true,
+                ]
+            ];
+
+            $fromEmail = trim($smtp['from_email'] ?: $smtp['username']);
+            $fromName  = trim($smtp['from_name'] ?: ('Kepala Sekolah ' . ($unit['name'] ?? '')));
+            $mail->setFrom($fromEmail, $fromName);
+            $mail->addAddress($targetEmail);
+            $mail->isHTML(true);
+            $mail->Subject = 'Uji Coba SMTP Kepala Sekolah (PO) - ' . ($unit['name'] ?? 'Unit');
+            $mail->Body    = '<h3>Uji Coba SMTP Kepala Sekolah Berhasil!</h3><p>Konfigurasi SMTP khusus Kepala Sekolah unit <strong>' . htmlspecialchars($unit['name'] ?? '') . '</strong> (terpisah dari SMTP TU &amp; Penagihan) siap digunakan untuk mengirim notifikasi PO ke Direktur Pengadaan.</p>';
+
+            $mail->send();
+            $this->setFlash('success', "Email uji coba SMTP Kepala Sekolah berhasil dikirim ke: {$targetEmail}");
+        } catch (\Throwable $e) {
+            $err = !empty($mail->ErrorInfo) ? $mail->ErrorInfo : $e->getMessage();
+            $this->setFlash('danger', 'Gagal mengirim email uji coba: ' . htmlspecialchars($err));
+        }
+
+        $this->redirect(Auth::baseUrl() . '/settings/smtp-kepsek?unit_id=' . $unitId);
+    }
+
     // --- 9. PENGATURAN IDENTITAS & LOGO APLIKASI (MASEKO) ---
     public function appSettings(): void {
         $this->requireRole('operator_yayasan');

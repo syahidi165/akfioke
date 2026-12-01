@@ -283,4 +283,12 @@ try {
     echo "[SKIP] Migrasi pembaruan PO Sarpras: " . $e->getMessage() . "\n";
 }
 
+// 18. Migrasi SMTP Terpisah Kepala Sekolah, PO <-> RAPBS Unit & Approval Non-RAPBS
+try {
+    require_once __DIR__ . '/migrate_po_rapbs_smtp.php';
+    echo "[OK] Migrasi SMTP Kepsek & PO-RAPBS selesai.\n";
+} catch (\Throwable $e) {
+    echo "[SKIP] Migrasi SMTP Kepsek & PO-RAPBS: " . $e->getMessage() . "\n";
+}
+
 echo "=== MIGRASI SELESAI DENGAN SUKSES! ===\n";

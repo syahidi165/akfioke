@@ -5,6 +5,7 @@ use App\Controllers\SarprasController;
 
 $items = $items ?? [];
 $poCategory = $po['po_category'] ?? 'Perawatan';
+$hasNonRapbs = !empty($po['has_non_rapbs']);
 $revisions = $revisions ?? [];
 $deputiCcList = $deputiCcList ?? [];
 
@@ -503,38 +504,56 @@ $colWidth = $isContractor ? '25%' : '33.33%';
             <tr>
                 <th style="width: 35px;">Item</th>
                 <th>Deskripsi / Merk / Type</th>
-                <th style="width: 120px;">Size / Spesifikasi</th>
-                <th style="width: 55px;">RAPBS</th>
-                <th style="width: 50px;">Satuan</th>
-                <th style="width: 60px;">Stok</th>
-                <th style="width: 55px;">ORDER</th>
-                <th style="width: 100px;">Waktu Pengadaan</th>
-                <th style="width: 80px;">Beban Unit</th>
+                <th style="width: 110px;">Size / Spesifikasi</th>
+                <th style="width: 85px;">Pos RAPBS</th>
+                <th style="width: 45px;">Satuan</th>
+                <th style="width: 45px;">Stok</th>
+                <th style="width: 45px;">ORDER</th>
+                <th style="width: 90px;">Est. Anggaran</th>
+                <th style="width: 90px;">Hrg Realistis</th>
+                <th style="width: 90px;">Waktu Pengadaan</th>
+                <th style="width: 75px;">Beban Unit</th>
             </tr>
         </thead>
         <tbody>
             <tr class="sub-header-row">
-                <td colspan="9">KEBUTUHAN SAPRAS</td>
+                <td colspan="11">KEBUTUHAN SAPRAS</td>
             </tr>
-            <?php $totalOrder = 0; ?>
+            <?php $totalOrder = 0; $totalEst = 0.0; $totalReal = 0.0; ?>
             <?php foreach ($items as $item): ?>
-                <?php $totalOrder += (int)$item['quantity_ordered']; ?>
+                <?php
+                    $totalOrder += (int)$item['quantity_ordered'];
+                    $estTot = (float)($item['estimated_total_price'] ?? 0);
+                    $realTot = $item['actual_total_price'] !== null ? (float)$item['actual_total_price'] : null;
+                    $totalEst += $estTot;
+                    if ($realTot !== null) $totalReal += $realTot;
+                ?>
                 <tr>
                     <td style="text-align: center; font-weight: 700;"><?= (int)$item['item_no'] ?></td>
                     <td style="font-weight: 700; color: #0f172a;"><?= SecurityHelper::escape($item['description']) ?></td>
                     <td><?= SecurityHelper::escape($item['specs'] ?: '-') ?></td>
-                    <td style="text-align: center; font-weight: 600;"><?= SecurityHelper::escape($item['rapbs']) ?></td>
+                    <td style="text-align: center; font-size: 7.5pt; font-weight: 600;">
+                        <?php if ($item['rapbs'] === 'YA' && !empty($item['rapbs_item_id'])): ?>
+                            Pos <?= SecurityHelper::escape($item['rapbs_item_pos_code'] ?? $item['rapbs_pos_code'] ?? '-') ?>
+                        <?php else: ?>
+                            <?= ($item['rapbs'] === 'TIDAK') ? 'Non-RAPBS' : SecurityHelper::escape($item['rapbs']) ?>
+                        <?php endif; ?>
+                    </td>
                     <td style="text-align: center;"><?= SecurityHelper::escape($item['unit_of_measure']) ?></td>
                     <td style="text-align: center;"><?= (int)$item['stock_position'] ?></td>
                     <td style="text-align: center; font-weight: 800; font-size: 9.5pt; color: #0f766e;"><?= (int)$item['quantity_ordered'] ?></td>
+                    <td style="text-align: right; font-size: 7.5pt;"><?= $estTot > 0 ? SecurityHelper::formatRupiah($estTot) : '-' ?></td>
+                    <td style="text-align: right; font-size: 7.5pt; font-weight: 700; color: #0f766e;"><?= $realTot !== null ? SecurityHelper::formatRupiah($realTot) : '-' ?></td>
                     <td style="text-align: center; font-size: 8pt;"><?= SecurityHelper::escape(SarprasController::formatProcurementDate($item['procurement_time'] ?? '')) ?></td>
                     <td style="text-align: center; font-size: 8pt;"><?= SecurityHelper::escape($item['cost_burden_unit'] ?: '-') ?></td>
                 </tr>
             <?php endforeach; ?>
             <tr style="background: #f8fafc; font-weight: 800;">
-                <td colspan="6" style="text-align: right; padding-right: 10px;">TOTAL KUANTITAS ORDER :</td>
+                <td colspan="6" style="text-align: right; padding-right: 10px;">TOTAL KUANTITAS &amp; ANGGARAN :</td>
                 <td style="text-align: center; color: #0f766e; font-size: 10pt;"><?= $totalOrder ?></td>
-                <td colspan="2" style="font-size: 8pt; text-align: center; color: #64748b;">(<?= count($items) ?> Item Terdaftar)</td>
+                <td style="text-align: right; font-size: 8pt;"><?= SecurityHelper::formatRupiah($totalEst) ?></td>
+                <td style="text-align: right; font-size: 8pt; color: #0f766e;"><?= $totalReal > 0 ? SecurityHelper::formatRupiah($totalReal) : '-' ?></td>
+                <td colspan="2" style="font-size: 8pt; text-align: center; color: #64748b;">(<?= count($items) ?> Item)</td>
             </tr>
         </tbody>
     </table>
@@ -631,6 +650,17 @@ $colWidth = $isContractor ? '25%' : '33.33%';
             <?php endif; ?>
         </tr>
     </table>
+
+    <?php if ($hasNonRapbs): ?>
+        <div style="font-size: 8pt; color: #9a3412; margin-top: 8px; padding: 6px 8px; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 3px;">
+            <strong>Persetujuan Tambahan Non-RAPBS:</strong>
+            Deputi Pendidikan: <strong><?= SecurityHelper::escape($po['approved_deputi_name'] ?: '-') ?></strong>
+            <?= !empty($po['approved_deputi_at']) ? '(' . date('d/m/Y H:i', strtotime($po['approved_deputi_at'])) . ')' : '(Menunggu)' ?>
+            &nbsp;|&nbsp;
+            Direktur Pendidikan: <strong><?= SecurityHelper::escape($po['approved_dir_pendidikan_name'] ?: '-') ?></strong>
+            <?= !empty($po['approved_dir_pendidikan_at']) ? '(' . date('d/m/Y H:i', strtotime($po['approved_dir_pendidikan_at'])) . ')' : '(Menunggu)' ?>
+        </div>
+    <?php endif; ?>
 
     <?php if (!empty($deputiCcList)): ?>
         <div style="font-size: 8pt; color: #334155; margin-top: 8px; padding: 5px 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 3px;">
