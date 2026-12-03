@@ -794,15 +794,28 @@ async function uploadAndVerifyPoExcel() {
         alert('Pilih file Excel (.xlsx / .xls) terlebih dahulu.');
         return;
     }
-    const csrfToken = document.querySelector('#poForm input[name="_csrf_token"]')?.value || '';
+    const csrfToken = document.querySelector('#poForm input[name="csrf_token"]')?.value
+        || document.querySelector('meta[name="csrf-token"]')?.content
+        || '';
     const fd = new FormData();
     fd.append('excel_file', fileInp.files[0]);
     fd.append('unit_id', getCurrentUnitId());
-    fd.append('_csrf_token', csrfToken);
+    fd.append('csrf_token', csrfToken);
 
     try {
-        const res = await fetch('<?= $baseUrl ?>/sarpras/po/parse-excel', { method: 'POST', body: fd });
-        const data = await res.json();
+        const res = await fetch('<?= $baseUrl ?>/sarpras/po/parse-excel', {
+            method: 'POST',
+            headers: { 'X-CSRF-TOKEN': csrfToken },
+            body: fd
+        });
+        const rawText = await res.text();
+        let data = null;
+        try {
+            data = JSON.parse(rawText);
+        } catch (parseErr) {
+            alert('Respon server tidak valid (' + res.status + '): ' + rawText.slice(0, 200));
+            return;
+        }
         if (!data.success) {
             alert(data.message || 'Gagal memverifikasi file Excel.');
             return;

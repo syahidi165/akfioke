@@ -1413,6 +1413,9 @@ class SarprasController extends Controller {
     public function poParseExcel(): void {
         $this->ensurePoEnhancementSchema();
         $access = $this->checkSarprasAccess();
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
         header('Content-Type: application/json; charset=utf-8');
 
         if (!in_array($access['activeRole'], ['sarpras', 'operator_yayasan'], true)) {
