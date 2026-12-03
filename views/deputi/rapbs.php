@@ -11,7 +11,16 @@ $baseUrl = Auth::baseUrl();
     <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 16px;">
         <div>
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px;">
-                <span class="badge badge-primary"><?= $isKepsek ? 'Kepala Sekolah' : 'Deputi Pendidikan' ?></span>
+                <?php
+                    $roleLabel = match($activeRole ?? '') {
+                        'kepala_sekolah'      => 'Kepala Sekolah (Pembuat RAPBS)',
+                        'deputi_pendidikan'   => 'Deputi Pendidikan (Kontrol Unit Binaan)',
+                        'direktur_pendidikan' => 'Direktur Pendidikan (Kontrol Se-Yayasan)',
+                        'operator_yayasan'    => 'Operator Yayasan (Kelola & Hapus RAPBS)',
+                        default               => 'Monitoring RAPBS'
+                    };
+                ?>
+                <span class="badge badge-primary"><?= $roleLabel ?></span>
                 <span style="font-size: 0.8125rem; color: var(--text-muted, #64748b);">Format Resmi SOP Pos 501 s.d 509</span>
             </div>
             <h1 class="page-title" style="font-size: 1.5rem; font-weight: 700; color: var(--text-heading, #1e293b); margin: 0;">
@@ -24,7 +33,7 @@ $baseUrl = Auth::baseUrl();
         </div>
 
         <div style="display: flex; gap: 8px; align-items: center;">
-            <?php if (($header['status'] ?? 'Draft') !== 'Disetujui Yayasan'): ?>
+            <?php if (!empty($canAddRapbsItem) && ($header['status'] ?? 'Draft') !== 'Disetujui Yayasan'): ?>
                 <button class="btn btn-primary" onclick="openAddItemModal()" style="font-weight: 600;">
                     <i class="fa-solid fa-plus"></i> Tambah Poin Anggaran
                 </button>
@@ -33,26 +42,12 @@ $baseUrl = Auth::baseUrl();
     </div>
 </div>
 
-<!-- Unit Selector Tabs (untuk Deputi/Direktur) -->
+<!-- Unit Selector Tabs (untuk Deputi/Direktur/Operator Yayasan) -->
 <?php if (!$isKepsek): ?>
-    <?php if (!empty($deputiList) && count($deputiList) > 1 && Auth::hasAnyRole(['direktur_pendidikan', 'operator_yayasan'])): ?>
-        <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
-            <span style="font-size: 0.875rem; font-weight: 600; color: #1e3a8a;">
-                <i class="fa-solid fa-user-tie" style="margin-right: 6px;"></i> Wilayah Binaan Deputi:
-            </span>
-            <select onchange="window.location.href='<?= $baseUrl ?>/deputi/rapbs?deputi_id=' + this.value" class="form-control" style="width: auto; min-width: 260px; font-weight: 600;">
-                <?php foreach ($deputiList as $dl): ?>
-                    <option value="<?= $dl['id'] ?>" <?= $dl['id'] == $deputiUserId ? 'selected' : '' ?>>
-                        <?= SecurityHelper::escape($dl['full_name']) ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
-        </div>
-    <?php endif; ?>
     <div style="display: flex; gap: 8px; margin-bottom: 20px; overflow-x: auto; padding-bottom: 4px;">
         <?php foreach ($units as $u): ?>
             <?php $isActive = (int)$u['id'] === $selectedUnitId; ?>
-            <a href="<?= $baseUrl ?>/deputi/rapbs?unit_id=<?= $u['id'] ?>&deputi_id=<?= $deputiUserId ?>" 
+            <a href="<?= $baseUrl ?>/deputi/rapbs?unit_id=<?= $u['id'] ?>" 
                class="btn <?= $isActive ? 'btn-primary' : 'btn-outline' ?>" 
                style="font-size: 0.875rem; font-weight: 600; white-space: nowrap; border-radius: 8px;">
                 <i class="fa-solid fa-school"></i> <?= SecurityHelper::escape($u['name']) ?>
@@ -262,17 +257,19 @@ $baseUrl = Auth::baseUrl();
                                     <?= number_format($itPct, 2, ',', '.') ?>%
                                 </td>
                                 <td style="padding: 6px 16px; text-align: center;">
-                                    <?php if ($st !== 'Disetujui Yayasan'): ?>
-                                        <form action="<?= $baseUrl ?>/deputi/rapbs/delete-item" method="POST" style="display:inline-block;" onsubmit="return confirm('Hapus poin anggaran: <?= SecurityHelper::escape($it['keterangan']) ?>?')">
+                                    <?php if (!empty($canDeleteRapbsItem)): ?>
+                                        <form action="<?= $baseUrl ?>/deputi/rapbs/delete-item" method="POST" style="display:inline-block;" onsubmit="return confirm('Hapus poin anggaran RAPBS: <?= SecurityHelper::escape($it['keterangan']) ?>?')">
                                             <?= CSRF::inputField() ?>
                                             <input type="hidden" name="id" value="<?= $it['id'] ?>">
                                             <input type="hidden" name="unit_id" value="<?= $selectedUnitId ?>">
-                                            <button type="submit" class="btn btn-outline" style="padding: 2px 8px; font-size: 11px; color: #dc2626; border-color: #fca5a5;" title="Hapus Poin Anggaran Ini">
-                                                <i class="fa-solid fa-trash"></i>
+                                            <button type="submit" class="btn btn-outline" style="padding: 2px 8px; font-size: 11px; color: #dc2626; border-color: #fca5a5;" title="Hapus Poin Anggaran Ini (Operator Yayasan)">
+                                                <i class="fa-solid fa-trash"></i> Hapus
                                             </button>
                                         </form>
-                                    <?php else: ?>
+                                    <?php elseif ($st === 'Disetujui Yayasan'): ?>
                                         <span class="badge" style="background: #f1f5f9; color: #94a3b8; font-size: 10px;">Terkunci</span>
+                                    <?php else: ?>
+                                        <span style="color: #94a3b8; font-size: 11px;">-</span>
                                     <?php endif; ?>
                                 </td>
                             </tr>

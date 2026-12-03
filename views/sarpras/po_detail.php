@@ -8,6 +8,9 @@ $status = $po['status'];
 $needsContractor = (int)$po['needs_contractor'];
 $hasNonRapbs = (int)($po['has_non_rapbs'] ?? 0);
 $poCategory = $po['po_category'] ?? 'Perawatan';
+if ($poCategory === 'Peremajaan') {
+    $poCategory = 'Pengadaan Baru';
+}
 $revisions = $revisions ?? [];
 $deputiCcList = $deputiCcList ?? [];
 $categories = $categories ?? [];
@@ -22,7 +25,7 @@ $canRevise = in_array($role, ['direktur_pengadaan', 'operator_yayasan'], true) &
                     <i class="fa-solid fa-file-invoice" style="color: #0f766e; margin-right: 8px;"></i>
                     PO: <?= SecurityHelper::escape($po['po_number']) ?>
                 </h1>
-                <span class="badge" style="background: <?= ($poCategory === 'Peremajaan') ? '#ede9fe' : '#e0f2fe' ?>; color: <?= ($poCategory === 'Peremajaan') ? '#5b21b6' : '#0369a1' ?>; border: 1px solid <?= ($poCategory === 'Peremajaan') ? '#ddd6fe' : '#bae6fd' ?>; font-size: 13px; font-weight: 700; padding: 4px 10px;">
+                <span class="badge" style="background: <?= ($poCategory === 'Pengadaan Baru') ? '#ede9fe' : '#e0f2fe' ?>; color: <?= ($poCategory === 'Pengadaan Baru') ? '#5b21b6' : '#0369a1' ?>; border: 1px solid <?= ($poCategory === 'Pengadaan Baru') ? '#ddd6fe' : '#bae6fd' ?>; font-size: 13px; font-weight: 700; padding: 4px 10px;">
                     <i class="fa-solid fa-tag me-1"></i> <?= SecurityHelper::escape($poCategory) ?>
                 </span>
                 <?php if ($hasNonRapbs): ?>
@@ -98,6 +101,15 @@ $canRevise = in_array($role, ['direktur_pengadaan', 'operator_yayasan'], true) &
             <a href="<?= $baseUrl ?>/sarpras/po/print/<?= $po['id'] ?>" target="_blank" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 6px;">
                 <i class="fa-solid fa-print"></i> Cetak Formulir Resmi PO
             </a>
+            <?php if ($role === 'operator_yayasan'): ?>
+                <form method="POST" action="<?= $baseUrl ?>/sarpras/po/delete" style="display:inline;" onsubmit="return confirm('HAPUS PERMANEN pengajuan PO <?= SecurityHelper::escape($po['po_number']) ?>? Jika sudah terealisasi, anggaran RAPBS &amp; aset test akan di-rollback.')">
+                    <?= $csrfField ?>
+                    <input type="hidden" name="po_id" value="<?= (int)$po['id'] ?>">
+                    <button type="submit" class="btn btn-danger" style="display: inline-flex; align-items: center; gap: 6px;">
+                        <i class="fa-solid fa-trash"></i> Hapus PO
+                    </button>
+                </form>
+            <?php endif; ?>
         </div>
     </div>
 </div>
@@ -251,7 +263,7 @@ $canRevise = in_array($role, ['direktur_pengadaan', 'operator_yayasan'], true) &
                         <label class="form-label" style="font-weight: 600; font-size: 12px;">Kategori Dokumen PO</label>
                         <select name="po_category" class="form-control" required>
                             <option value="Perawatan" <?= ($poCategory === 'Perawatan') ? 'selected' : '' ?>>Perawatan</option>
-                            <option value="Peremajaan" <?= ($poCategory === 'Peremajaan') ? 'selected' : '' ?>>Peremajaan</option>
+                            <option value="Pengadaan Baru" <?= ($poCategory === 'Pengadaan Baru') ? 'selected' : '' ?>>Pengadaan Baru</option>
                         </select>
                     </div>
                     <div>

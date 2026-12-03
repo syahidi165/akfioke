@@ -420,7 +420,10 @@ Router::get('/sarpras/assets/export', [SarprasController::class, 'exportAssets']
 
 Router::get('/sarpras/po', [SarprasController::class, 'poIndex']);
 Router::get('/sarpras/po/create', [SarprasController::class, 'poCreate']);
+Router::get('/sarpras/po/template-excel', [SarprasController::class, 'poDownloadExcelTemplate']);
+Router::post('/sarpras/po/parse-excel', [SarprasController::class, 'poParseExcel']);
 Router::post('/sarpras/po/save', [SarprasController::class, 'poSave']);
+Router::post('/sarpras/po/delete', [SarprasController::class, 'poDelete']);
 Router::get('/sarpras/po/detail/:id', [SarprasController::class, 'poDetail']);
 Router::post('/sarpras/po/approve-kepsek', [SarprasController::class, 'poApproveKepsek']);
 Router::post('/sarpras/po/approve-deputi', [SarprasController::class, 'poApproveDeputi']);

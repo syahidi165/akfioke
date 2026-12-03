@@ -1248,7 +1248,8 @@ class DeputiController extends Controller {
     public function rapbs(): void {
         $this->requireRole(['kepala_sekolah', 'deputi_pendidikan', 'direktur_pendidikan', 'operator_yayasan']);
         $taId = Auth::academicYearId();
-        $isKepsek = Auth::hasRole('kepala_sekolah');
+        $activeRole = Auth::activeRoleName();
+        $isKepsek = ($activeRole === 'kepala_sekolah');
         $deputiUserId = $this->resolveDeputiUserId();
 
         $deputiList = Database::fetchAll(
@@ -1263,10 +1264,14 @@ class DeputiController extends Controller {
         if ($isKepsek) {
             $unitId = Auth::unitId();
             $units = Database::fetchAll("SELECT * FROM units WHERE id = ? AND is_active = 1", [$unitId]);
-        } else {
-            $deputiUnitIds = self::getDeputiUnitIds($deputiUserId);
-            $inUnits = !empty($deputiUnitIds) ? implode(',', $deputiUnitIds) : '0';
+        } elseif ($activeRole === 'deputi_pendidikan') {
+            $deputiUnitIds = self::getDeputiUnitIds(Auth::id());
+            $inUnits = !empty($deputiUnitIds) ? implode(',', array_map('intval', $deputiUnitIds)) : '0';
             $units = Database::fetchAll("SELECT * FROM units WHERE id IN ({$inUnits}) AND is_active = 1 ORDER BY id ASC");
+            $unitId = (int)($_GET['unit_id'] ?? ($units[0]['id'] ?? 0));
+        } else {
+            // Direktur Pendidikan (kontrol seluruh unit se-yayasan) & Operator Yayasan (lihat & hapus)
+            $units = Database::fetchAll("SELECT * FROM units WHERE is_active = 1 ORDER BY id ASC");
             $unitId = (int)($_GET['unit_id'] ?? ($units[0]['id'] ?? 0));
         }
 
@@ -1344,24 +1349,32 @@ class DeputiController extends Controller {
         }
 
         $this->view('deputi/rapbs', [
-            'pageTitle'      => 'Penyusunan & Monitoring RAPBS Sekolah (Format SOP)',
-            'units'          => $units,
-            'selectedUnitId' => $unitId,
-            'header'         => $header,
-            'items'          => $items,
-            'summaryPos'     => $summaryPos,
-            'posDefinitions' => $posDefinitions,
-            'isKepsek'       => $isKepsek,
-            'deputiList'     => $deputiList,
-            'deputiUserId'   => $deputiUserId,
-            'poTransactions' => $poTransactions
+            'pageTitle'          => 'Penyusunan & Monitoring RAPBS Sekolah (Format SOP)',
+            'units'              => $units,
+            'selectedUnitId'     => $unitId,
+            'header'             => $header,
+            'items'              => $items,
+            'summaryPos'         => $summaryPos,
+            'posDefinitions'     => $posDefinitions,
+            'isKepsek'           => $isKepsek,
+            'activeRole'         => $activeRole,
+            'canAddRapbsItem'    => in_array($activeRole, ['kepala_sekolah', 'operator_yayasan'], true),
+            'canDeleteRapbsItem' => ($activeRole === 'operator_yayasan'),
+            'deputiList'         => $deputiList,
+            'deputiUserId'       => $deputiUserId,
+            'poTransactions'     => $poTransactions
         ]);
     }
 
     public function saveRapbsItem(): void {
-        $this->requireRole(['kepala_sekolah', 'deputi_pendidikan', 'operator_yayasan']);
+        $this->requireRole(['kepala_sekolah', 'operator_yayasan']);
+        if (!in_array(Auth::activeRoleName(), ['kepala_sekolah', 'operator_yayasan'], true)) {
+            $this->setFlash('danger', 'Akses ditolak: Hanya Kepala Sekolah (pembuat RAPBS) atau Operator Yayasan yang dapat menambah poin anggaran.');
+            $this->redirect(Auth::baseUrl() . '/deputi/rapbs');
+            return;
+        }
         $taId = Auth::academicYearId();
-        $unitId = Auth::hasRole('kepala_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? 0);
+        $unitId = (Auth::activeRoleName() === 'kepala_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? 0);
         $headerId = (int)($_POST['header_id'] ?? 0);
         $posCode = trim($_POST['pos_code'] ?? '501');
         $keterangan = trim($_POST['keterangan'] ?? '');
@@ -1400,28 +1413,23 @@ class DeputiController extends Controller {
     }
 
     public function deleteRapbsItem(): void {
-        $this->requireRole(['kepala_sekolah', 'deputi_pendidikan', 'direktur_pendidikan', 'operator_yayasan']);
-        $id = (int)($_POST['id'] ?? 0);
-        $unitId = Auth::hasRole('kepala_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? 0);
+        $this->requireRole('operator_yayasan');
+        $unitId = (int)($_POST['unit_id'] ?? 0);
+        if (Auth::activeRoleName() !== 'operator_yayasan') {
+            $this->setFlash('danger', 'Akses ditolak: Fungsi hapus item RAPBS hanya tersedia untuk Operator Yayasan.');
+            $this->redirect(Auth::baseUrl() . '/deputi/rapbs?unit_id=' . $unitId);
+            return;
+        }
 
+        $id = (int)($_POST['id'] ?? 0);
         if ($id > 0) {
-            // Jika kepala sekolah, pastikan poin anggaran berada di bawah RAPBS unitnya sendiri
-            if (Auth::hasRole('kepala_sekolah')) {
-                $item = Database::fetch(
-                    "SELECT i.id FROM rapbs_items i 
-                     JOIN rapbs_headers h ON i.header_id = h.id 
-                     WHERE i.id = ? AND h.unit_id = ?",
-                    [$id, $unitId]
-                );
-                if ($item) {
-                    Database::execute("DELETE FROM rapbs_items WHERE id = ?", [$id]);
-                    $this->setFlash('success', 'Poin anggaran berhasil dihapus.');
-                } else {
-                    $this->setFlash('danger', 'Anda tidak memiliki wewenang untuk menghapus poin anggaran ini.');
-                }
-            } else {
+            $item = Database::fetch("SELECT * FROM rapbs_items WHERE id = ?", [$id]);
+            if ($item) {
                 Database::execute("DELETE FROM rapbs_items WHERE id = ?", [$id]);
-                $this->setFlash('success', 'Poin anggaran berhasil dihapus.');
+                AuditLog::log('DELETE_RAPBS_ITEM', 'rapbs_items', $id, $item, null);
+                $this->setFlash('success', 'Poin anggaran RAPBS berhasil dihapus oleh Operator Yayasan.');
+            } else {
+                $this->setFlash('danger', 'Poin anggaran tidak ditemukan.');
             }
         }
         $this->redirect(Auth::baseUrl() . '/deputi/rapbs?unit_id=' . $unitId);

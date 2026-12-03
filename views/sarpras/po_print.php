@@ -5,6 +5,9 @@ use App\Controllers\SarprasController;
 
 $items = $items ?? [];
 $poCategory = $po['po_category'] ?? 'Perawatan';
+if ($poCategory === 'Peremajaan') {
+    $poCategory = 'Pengadaan Baru';
+}
 $hasNonRapbs = !empty($po['has_non_rapbs']);
 $revisions = $revisions ?? [];
 $deputiCcList = $deputiCcList ?? [];

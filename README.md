@@ -1,7 +1,7 @@
 # MASEKO / AKFIOKE — Sistem Manajemen Sekolah Terpadu & Penilaian Kinerja (AKFI)
 ### Yayasan Islam Al Kahfi Batam
 
-> *Terakhir diperbarui: 01 Desember 2026 (Sinkronisasi codebase hingga Pembaruan SMTP Terpisah Kepala Sekolah `/settings/smtp-kepsek` & Auto-Email PO ke Direktur Pengadaan, Integrasi Anggaran Item PO ↔ RAPBS Unit dengan Blokir Over-Budget, Alur Persetujuan Tambahan Non-RAPBS ke Deputi & Direktur Pendidikan, Penetapan Harga Realistis Direktur Pengadaan, & Pemotongan Otomatis Anggaran RAPBS saat Realisasi PO)*
+> *Terakhir diperbarui: 03 Desember 2026 (Sinkronisasi codebase hingga Pembaruan Import Excel PO dengan Modal Verifikasi, Galeri Foto Referensi PO Terpisah Per Unit `po_photo_gallery`, Hapus Pengajuan PO & Item RAPBS Khusus `operator_yayasan`, Pembatasan Kontrol RAPBS Per Peran, & Penggantian Kategori PO menjadi `Pengadaan Baru`)*
 
 Aplikasi web enterprise yang dikembangkan khusus untuk **Yayasan Islam Al Kahfi Batam** menggunakan **PHP 8.x Native + MariaDB/MySQL**, dirancang responsif dengan orientasi **Sidebar**, dukungan **Progressive Web App (PWA)**, multi-role switcher, **Delegasi Izin Switch Akun**, filter **Tahun Ajaran & Semester (Opsi B: 1 TA = 2 Semester Juli–Juni)** global, penyimpanan multi-tier (**Hot & Cold Storage NAS**), serta berjalan secara **offline-ready** tanpa ketergantungan CDN eksternal.
 
@@ -268,6 +268,7 @@ akfioke/
 │   ├── run_migration.php                   # Migrasi terpadu (Deputi, RAPBS, Struktur Kurikulum, Lintas Unit, dll.)
 │   ├── migrate_cross_unit_roles.php        # Migrasi kolom unit_id pada user_roles (Lintas Unit)
 │   ├── migrate_po_enhancements.php         # Migrasi kategori PO (Perawatan/Peremajaan) & riwayat koreksi
+│   ├── migrate_po_gallery_and_category.php # Migrasi galeri foto PO per unit & kategori Pengadaan Baru
 │   ├── migrate_po_rapbs_smtp.php           # Migrasi SMTP Kepsek terpisah, PO<->RAPBS, Non-RAPBS, & mutasi RAPBS
 │   ├── migrate_user_switch_permissions.php # Migrasi tabel izin delegasi switch akun
 │   └── ...                                 # Skrip migrasi & utilitas pendukung lainnya

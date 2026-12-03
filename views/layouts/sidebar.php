@@ -134,7 +134,13 @@ if (!function_exists('isNavActive')) {
             <div class="nav-item">
                 <a href="<?= $baseUrl ?>/sarpras/po" class="nav-link <?= isNavActive('/sarpras/po', $currentPath) ?>">
                     <i class="fa-solid fa-file-invoice"></i>
-                    <span class="nav-text">Permintaan Barang (PO)</span>
+                    <span class="nav-text">Kelola &amp; Hapus PO</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/deputi/rapbs" class="nav-link <?= isNavActive('/deputi/rapbs', $currentPath) ?>">
+                    <i class="fa-solid fa-file-invoice-dollar"></i>
+                    <span class="nav-text">Monitoring &amp; Kelola RAPBS</span>
                 </a>
             </div>
             <div class="nav-item">

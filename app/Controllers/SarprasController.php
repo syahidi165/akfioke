@@ -138,8 +138,61 @@ class SarprasController extends Controller {
                     KEY `idx_rpot_rapbs` (`rapbs_item_id`)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;"
             );
+
+            Database::execute(
+                "CREATE TABLE IF NOT EXISTS `po_photo_gallery` (
+                    `id` INT(11) NOT NULL AUTO_INCREMENT,
+                    `unit_id` INT(11) NOT NULL,
+                    `label` VARCHAR(200) NOT NULL,
+                    `file_path` VARCHAR(255) NOT NULL,
+                    `file_hash` VARCHAR(64) NULL DEFAULT NULL,
+                    `uploaded_by_user_id` INT(11) NULL DEFAULT NULL,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (`id`),
+                    KEY `idx_ppg_unit` (`unit_id`),
+                    KEY `idx_ppg_unit_hash` (`unit_id`, `file_hash`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;"
+            );
         } catch (\Throwable $e) {
             // Abaikan jika user DB tidak memiliki privilege DDL di runtime
+        }
+    }
+
+    /**
+     * Daftarkan foto yang baru diupload Sarpras ke galeri foto unit agar bisa dipilih ulang di PO berikutnya.
+     */
+    private function registerGalleryPhoto(int $unitId, string $filePath, string $label): void {
+        if ($unitId <= 0 || trim($filePath) === '') {
+            return;
+        }
+        try {
+            $cleanRel = ltrim(str_replace(['..', '\\'], ['', '/'], $filePath), '/');
+            $fullPath = dirname(__DIR__, 2) . '/storage/uploads/' . $cleanRel;
+            $hash = (is_file($fullPath)) ? hash_file('sha256', $fullPath) : null;
+
+            if ($hash) {
+                $dupHash = Database::fetch(
+                    "SELECT id FROM po_photo_gallery WHERE unit_id = ? AND file_hash = ? LIMIT 1",
+                    [$unitId, $hash]
+                );
+                if ($dupHash) {
+                    return;
+                }
+            }
+            $dupPath = Database::fetch(
+                "SELECT id FROM po_photo_gallery WHERE unit_id = ? AND file_path = ? LIMIT 1",
+                [$unitId, $filePath]
+            );
+            if ($dupPath) {
+                return;
+            }
+            Database::execute(
+                "INSERT INTO po_photo_gallery (unit_id, label, file_path, file_hash, uploaded_by_user_id, created_at)
+                 VALUES (?, ?, ?, ?, ?, NOW())",
+                [$unitId, mb_substr(trim($label) ?: 'Foto Referensi PO', 0, 190), $filePath, $hash, Auth::id()]
+            );
+        } catch (\Throwable $e) {
+            // Abaikan bila gagal mencatat ke galeri
         }
     }
 
@@ -1087,17 +1140,26 @@ class SarprasController extends Controller {
         $units = Database::fetchAll("SELECT * FROM units ORDER BY id ASC");
         $categories = Database::fetchAll("SELECT * FROM asset_categories ORDER BY name ASC");
 
-        // Prepare locations, sub-units, assets, and RAPBS items per unit
+        // Prepare locations, sub-units, assets, RAPBS items, and photo gallery per unit
         $taId = (int)Auth::academicYearId();
         $assetsByUnit = [];
         $locationsByUnit = [];
         $subUnitsByUnit = [];
         $rapbsByUnit = [];
+        $galleryByUnit = [];
 
         foreach ($units as $u) {
             $uid = (int)$u['id'];
             $uCode = $u['code'] ?? 'AIS';
             $uName = $u['name'] ?? 'Unit Sekolah';
+
+            $galleryByUnit[$uid] = Database::fetchAll(
+                "SELECT id, label, file_path, created_at
+                 FROM po_photo_gallery
+                 WHERE unit_id = ?
+                 ORDER BY id DESC",
+                [$uid]
+            );
 
             $rapbsRows = Database::fetchAll(
                 "SELECT ri.id, ri.pos_code, ri.keterangan, ri.plan_amount, ri.real_amount,
@@ -1192,8 +1254,372 @@ class SarprasController extends Controller {
             'assetsByUnit'    => $assetsByUnit,
             'locationsByUnit' => $locationsByUnit,
             'subUnitsByUnit'  => $subUnitsByUnit,
-            'rapbsByUnit'     => $rapbsByUnit
+            'rapbsByUnit'     => $rapbsByUnit,
+            'galleryByUnit'   => $galleryByUnit
         ]);
+    }
+
+    public function poDownloadExcelTemplate(): void {
+        $this->ensurePoEnhancementSchema();
+        $access = $this->checkSarprasAccess();
+        if (!in_array($access['activeRole'], ['sarpras', 'operator_yayasan'], true)) {
+            $this->setFlash('danger', 'Akses ditolak.');
+            $this->redirect(Auth::baseUrl() . '/sarpras/po');
+            return;
+        }
+        $unitId = $access['isYayasan'] ? (int)($_GET['unit_id'] ?? $access['unitId']) : (int)$access['unitId'];
+        $unit = Database::fetch("SELECT * FROM units WHERE id = ?", [$unitId]);
+        $uCode = $unit['code'] ?? 'AIS';
+        $uName = $unit['name'] ?? 'Unit Sekolah';
+        $taId = (int)Auth::academicYearId();
+
+        $rapbsRows = Database::fetchAll(
+            "SELECT ri.id, ri.pos_code, ri.keterangan, (ri.plan_amount - ri.real_amount) as remaining_amount, rh.status as header_status
+             FROM rapbs_items ri
+             JOIN rapbs_headers rh ON ri.header_id = rh.id
+             WHERE rh.unit_id = ? AND rh.academic_year_id = ?
+             ORDER BY ri.pos_code ASC, ri.id ASC",
+            [$unitId, $taId]
+        );
+        $categories = Database::fetchAll("SELECT name FROM asset_categories ORDER BY name ASC");
+
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Form_PO');
+
+        $sheet->setCellValue('A1', 'FORMULIR IMPORT PURCHASE ORDER (PO) - ' . strtoupper($uName));
+        $sheet->mergeCells('A1:M1');
+        $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(13);
+        $sheet->getStyle('A1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FF0F766E');
+        $sheet->getStyle('A1')->getFont()->getColor()->setARGB('FFFFFFFF');
+
+        $headerMeta = [
+            ['Kategori Dokumen (Perawatan / Pengadaan Baru) *', 'Perawatan'],
+            ['Tanggal Pengajuan (YYYY-MM-DD) *', date('Y-m-d')],
+            ['Tanggal Delivery (YYYY-MM-DD) *', date('Y-m-d', strtotime('+7 days'))],
+            ['Lokasi Delivery *', $uName],
+            ['Alasan Permintaan *', 'Kebutuhan operasional pembelajaran dan sarpras unit'],
+            ['Butuh Kontraktor (YA / TIDAK)', 'TIDAK'],
+            ['Catatan Khusus *', 'Mohon diproses sesuai spesifikasi pada daftar item'],
+        ];
+        $r = 2;
+        foreach ($headerMeta as $hm) {
+            $sheet->setCellValue("A{$r}", $hm[0]);
+            $sheet->setCellValue("B{$r}", $hm[1]);
+            $sheet->getStyle("A{$r}")->getFont()->setBold(true);
+            $sheet->getStyle("A{$r}:B{$r}")->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
+            $r++;
+        }
+        $sheet->setCellValue('A9', 'Catatan: Foto referensi barang tetap diupload manual atau dipilih dari Galeri Unit setelah data Excel diverifikasi di web.');
+        $sheet->mergeCells('A9:M9');
+        $sheet->getStyle('A9')->getFont()->setItalic(true)->getColor()->setARGB('FF92400E');
+
+        $cols = [
+            'No',
+            'Deskripsi Item *',
+            'Size / Spesifikasi *',
+            'RAPBS (YA / TIDAK) *',
+            'Pos RAPBS (Isi Kode/Keterangan bila YA)',
+            'Satuan *',
+            'Posisi Stok *',
+            'ORDER *',
+            'Estimasi Harga Satuan (Rp) *',
+            'Waktu Pengadaan (YYYY-MM-DD) *',
+            'Beban / Sub Unit *',
+            'Kategori Aset *',
+            'ATK / Habis Pakai (YA / TIDAK)'
+        ];
+        $colIdx = 1;
+        foreach ($cols as $cTitle) {
+            $cell = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx) . '11';
+            $sheet->setCellValue($cell, $cTitle);
+            $sheet->getStyle($cell)->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
+            $sheet->getStyle($cell)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FF1E3A8A');
+            $sheet->getStyle($cell)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setWrapText(true);
+            $colIdx++;
+        }
+
+        $samplePos = !empty($rapbsRows) ? ($rapbsRows[0]['pos_code'] . ' - ' . $rapbsRows[0]['keterangan']) : '501';
+        $sampleCat = !empty($categories) ? $categories[0]['name'] : 'Elektronik';
+        $sampleRow = [
+            1,
+            'Proyektor LCD Kelas',
+            '3600 Lumens HDMI VGA',
+            'YA',
+            $samplePos,
+            'unit',
+            0,
+            1,
+            4500000,
+            date('Y-m-d', strtotime('+14 days')),
+            "{$uCode} AIS (Utama)",
+            $sampleCat,
+            'TIDAK'
+        ];
+        $colIdx = 1;
+        foreach ($sampleRow as $val) {
+            $cell = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx) . '12';
+            $sheet->setCellValue($cell, $val);
+            $sheet->getStyle($cell)->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
+            $colIdx++;
+        }
+
+        foreach (range('A', 'M') as $colLetter) {
+            $sheet->getColumnDimension($colLetter)->setAutoSize(true);
+        }
+        $sheet->getColumnDimension('A')->setAutoSize(false)->setWidth(46);
+
+        // Sheet 2: Referensi Unit
+        $refSheet = $spreadsheet->createSheet();
+        $refSheet->setTitle('Referensi_Unit');
+        $refSheet->setCellValue('A1', 'DAFTAR POS RAPBS UNIT (' . $uName . ')');
+        $refSheet->getStyle('A1')->getFont()->setBold(true);
+        $refSheet->setCellValue('A2', 'ID');
+        $refSheet->setCellValue('B2', 'Kode Pos');
+        $refSheet->setCellValue('C2', 'Keterangan Item RAPBS');
+        $refSheet->setCellValue('D2', 'Sisa Anggaran (Rp)');
+        $refSheet->setCellValue('E2', 'Status RAPBS');
+        $refSheet->getStyle('A2:E2')->getFont()->setBold(true);
+        $rr = 3;
+        foreach ($rapbsRows as $rp) {
+            $refSheet->setCellValue("A{$rr}", (int)$rp['id']);
+            $refSheet->setCellValue("B{$rr}", $rp['pos_code']);
+            $refSheet->setCellValue("C{$rr}", $rp['keterangan']);
+            $refSheet->setCellValue("D{$rr}", max(0, (float)$rp['remaining_amount']));
+            $refSheet->setCellValue("E{$rr}", $rp['header_status']);
+            $rr++;
+        }
+
+        $refSheet->setCellValue('G1', 'KATEGORI ASET TERDAFTAR');
+        $refSheet->getStyle('G1')->getFont()->setBold(true);
+        $cr = 2;
+        foreach ($categories as $cat) {
+            $refSheet->setCellValue("G{$cr}", $cat['name']);
+            $cr++;
+        }
+        foreach (['A', 'B', 'C', 'D', 'E', 'G'] as $colLetter) {
+            $refSheet->getColumnDimension($colLetter)->setAutoSize(true);
+        }
+
+        $spreadsheet->setActiveSheetIndex(0);
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment;filename="Template_PO_Sarpras_' . preg_replace('/[^A-Za-z0-9_-]/', '_', $uCode) . '.xlsx"');
+        header('Cache-Control: max-age=0');
+        $writer = IOFactory::createWriter($spreadsheet, 'Xlsx');
+        $writer->save('php://output');
+        exit;
+    }
+
+    public function poParseExcel(): void {
+        $this->ensurePoEnhancementSchema();
+        $access = $this->checkSarprasAccess();
+        header('Content-Type: application/json; charset=utf-8');
+
+        if (!in_array($access['activeRole'], ['sarpras', 'operator_yayasan'], true)) {
+            echo json_encode(['success' => false, 'message' => 'Akses ditolak.']);
+            exit;
+        }
+
+        if (empty($_FILES['excel_file']['tmp_name']) || ($_FILES['excel_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            echo json_encode(['success' => false, 'message' => 'File Excel belum dipilih atau gagal diunggah.']);
+            exit;
+        }
+
+        $unitId = $access['isYayasan'] ? (int)($_POST['unit_id'] ?? $access['unitId']) : (int)$access['unitId'];
+        $taId = (int)Auth::academicYearId();
+
+        $normalizeDate = static function ($raw): string {
+            if ($raw === null || $raw === '') {
+                return '';
+            }
+            if (is_numeric($raw)) {
+                try {
+                    $dt = \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject((float)$raw);
+                    return $dt->format('Y-m-d');
+                } catch (\Throwable $e) {
+                    return '';
+                }
+            }
+            $str = trim((string)$raw);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $str)) {
+                return $str;
+            }
+            $ts = strtotime(str_replace('/', '-', $str));
+            return $ts ? date('Y-m-d', $ts) : '';
+        };
+
+        try {
+            $spreadsheet = IOFactory::load($_FILES['excel_file']['tmp_name']);
+            $sheet = $spreadsheet->getSheetByName('Form_PO') ?: $spreadsheet->getActiveSheet();
+
+            $rawCategory = trim((string)$sheet->getCell('B2')->getCalculatedValue());
+            if (stripos($rawCategory, 'Pengadaan') !== false || stripos($rawCategory, 'Peremajaan') !== false) {
+                $poCategory = 'Pengadaan Baru';
+            } else {
+                $poCategory = 'Perawatan';
+            }
+            $requestDate = $normalizeDate($sheet->getCell('B3')->getCalculatedValue()) ?: date('Y-m-d');
+            $deliveryDate = $normalizeDate($sheet->getCell('B4')->getCalculatedValue()) ?: date('Y-m-d', strtotime('+7 days'));
+            $deliveryLocation = trim((string)$sheet->getCell('B5')->getCalculatedValue());
+            $reason = trim((string)$sheet->getCell('B6')->getCalculatedValue());
+            $contractorRaw = strtoupper(trim((string)$sheet->getCell('B7')->getCalculatedValue()));
+            $needsContractor = in_array($contractorRaw, ['YA', 'Y', '1', 'YES', 'TRUE'], true) ? 1 : 0;
+            $specialNotes = trim((string)$sheet->getCell('B8')->getCalculatedValue());
+
+            $rapbsRows = Database::fetchAll(
+                "SELECT ri.id, ri.pos_code, ri.keterangan, (ri.plan_amount - ri.real_amount) as remaining_amount
+                 FROM rapbs_items ri
+                 JOIN rapbs_headers rh ON ri.header_id = rh.id
+                 WHERE rh.unit_id = ? AND rh.academic_year_id = ?
+                 ORDER BY ri.pos_code ASC, ri.id ASC",
+                [$unitId, $taId]
+            );
+            $categories = Database::fetchAll("SELECT id, name FROM asset_categories ORDER BY name ASC");
+
+            $items = [];
+            $highestRow = $sheet->getHighestDataRow();
+            $grandTotal = 0.0;
+            $rapbsRequested = [];
+            $validCount = 0;
+            $warningCount = 0;
+
+            for ($r = 12; $r <= $highestRow; $r++) {
+                $desc = trim((string)$sheet->getCell("B{$r}")->getCalculatedValue());
+                $specs = trim((string)$sheet->getCell("C{$r}")->getCalculatedValue());
+                if ($desc === '' && $specs === '') {
+                    continue;
+                }
+
+                $rapbsRaw = strtoupper(trim((string)$sheet->getCell("D{$r}")->getCalculatedValue()));
+                $rapbsMode = ($rapbsRaw === 'TIDAK') ? 'TIDAK' : 'YA';
+                $rapbsQuery = trim((string)$sheet->getCell("E{$r}")->getCalculatedValue());
+                $uom = trim((string)$sheet->getCell("F{$r}")->getCalculatedValue()) ?: 'unit';
+                $stockPos = max(0, (int)$sheet->getCell("G{$r}")->getCalculatedValue());
+                $qty = max(1, (int)$sheet->getCell("H{$r}")->getCalculatedValue());
+                $estPriceRaw = (string)$sheet->getCell("I{$r}")->getCalculatedValue();
+                $estPrice = (float)preg_replace('/[^0-9.]/', '', $estPriceRaw);
+                $procTime = $normalizeDate($sheet->getCell("J{$r}")->getCalculatedValue()) ?: date('Y-m-d', strtotime('+14 days'));
+                $costBurden = trim((string)$sheet->getCell("K{$r}")->getCalculatedValue());
+                $catQuery = trim((string)$sheet->getCell("L{$r}")->getCalculatedValue());
+                $consRaw = strtoupper(trim((string)$sheet->getCell("M{$r}")->getCalculatedValue()));
+                $isConsumable = in_array($consRaw, ['YA', 'Y', '1', 'YES', 'TRUE'], true) ? 1 : 0;
+
+                // Cocokkan kategori aset
+                $matchedCatId = '';
+                $matchedCatName = '';
+                foreach ($categories as $cat) {
+                    if (strcasecmp($cat['name'], $catQuery) === 0 || ($catQuery !== '' && stripos($cat['name'], $catQuery) !== false)) {
+                        $matchedCatId = (int)$cat['id'];
+                        $matchedCatName = $cat['name'];
+                        break;
+                    }
+                }
+
+                // Cocokkan Pos/Item RAPBS
+                $matchedRapbsId = '';
+                $matchedRapbsLabel = '';
+                if ($rapbsMode === 'YA') {
+                    foreach ($rapbsRows as $rp) {
+                        $fullLabel = $rp['pos_code'] . ' - ' . $rp['keterangan'];
+                        if (
+                            ($rapbsQuery !== '' && (string)$rp['id'] === $rapbsQuery) ||
+                            ($rapbsQuery !== '' && stripos($fullLabel, $rapbsQuery) !== false) ||
+                            ($rapbsQuery !== '' && stripos($rp['keterangan'], $rapbsQuery) !== false) ||
+                            ($rapbsQuery !== '' && trim($rp['pos_code']) === trim($rapbsQuery))
+                        ) {
+                            $matchedRapbsId = (int)$rp['id'];
+                            $matchedRapbsLabel = "[Pos {$rp['pos_code']}] {$rp['keterangan']}";
+                            if (!isset($rapbsRequested[$matchedRapbsId])) {
+                                $rapbsRequested[$matchedRapbsId] = [
+                                    'pos' => $rp['pos_code'],
+                                    'ket' => $rp['keterangan'],
+                                    'rem' => max(0, (float)$rp['remaining_amount']),
+                                    'req' => 0.0
+                                ];
+                            }
+                            $rapbsRequested[$matchedRapbsId]['req'] += ($qty * $estPrice);
+                            break;
+                        }
+                    }
+                }
+
+                $issues = [];
+                if ($desc === '') $issues[] = 'Deskripsi kosong';
+                if ($specs === '') $issues[] = 'Spesifikasi kosong';
+                if ($estPrice <= 0) $issues[] = 'Estimasi harga harus > 0';
+                if ($rapbsMode === 'YA' && $matchedRapbsId === '') $issues[] = 'Pos RAPBS belum cocok (pilih manual di form)';
+                if ($matchedCatId === '') $issues[] = 'Kategori aset belum cocok (pilih manual di form)';
+                if ($costBurden === '') $issues[] = 'Beban/Sub Unit kosong';
+
+                if (empty($issues)) {
+                    $validCount++;
+                } else {
+                    $warningCount++;
+                }
+
+                $subTotal = $qty * $estPrice;
+                $grandTotal += $subTotal;
+
+                $items[] = [
+                    'row_excel'        => $r,
+                    'description'      => $desc,
+                    'specs'            => $specs,
+                    'rapbs'            => $rapbsMode,
+                    'rapbs_item_id'    => $matchedRapbsId,
+                    'rapbs_label'      => $matchedRapbsLabel ?: ($rapbsMode === 'TIDAK' ? 'Non-RAPBS (Deputi -> Dir. Pendidikan)' : 'Belum cocok'),
+                    'unit_of_measure'  => $uom,
+                    'stock_position'   => $stockPos,
+                    'quantity_ordered' => $qty,
+                    'estimated_unit_price' => $estPrice,
+                    'subtotal'         => $subTotal,
+                    'procurement_time' => $procTime,
+                    'cost_burden_unit' => $costBurden,
+                    'category_id'      => $matchedCatId,
+                    'category_name'    => $matchedCatName ?: $catQuery,
+                    'is_consumable'    => $isConsumable,
+                    'issues'           => $issues
+                ];
+            }
+
+            if (empty($items)) {
+                echo json_encode(['success' => false, 'message' => 'Tidak ada baris item barang yang ditemukan mulai baris 12 pada sheet Form_PO.']);
+                exit;
+            }
+
+            $overBudgetWarnings = [];
+            foreach ($rapbsRequested as $rrData) {
+                if ($rrData['req'] > $rrData['rem'] + 0.01) {
+                    $overBudgetWarnings[] = "Pos {$rrData['pos']} ({$rrData['ket']}): total Rp "
+                        . number_format($rrData['req'], 0, ',', '.')
+                        . " melebihi sisa RAPBS Rp " . number_format($rrData['rem'], 0, ',', '.');
+                }
+            }
+
+            echo json_encode([
+                'success' => true,
+                'header'  => [
+                    'po_category'       => $poCategory,
+                    'request_date'      => $requestDate,
+                    'delivery_date'     => $deliveryDate,
+                    'delivery_location' => $deliveryLocation,
+                    'reason'            => $reason,
+                    'needs_contractor'  => $needsContractor,
+                    'special_notes'     => $specialNotes,
+                ],
+                'items'   => $items,
+                'summary' => [
+                    'total_items'          => count($items),
+                    'valid_count'          => $validCount,
+                    'warning_count'        => $warningCount,
+                    'grand_total'          => $grandTotal,
+                    'over_budget_warnings' => $overBudgetWarnings
+                ]
+            ], JSON_UNESCAPED_UNICODE);
+            exit;
+        } catch (\Throwable $e) {
+            echo json_encode(['success' => false, 'message' => 'Gagal membaca file Excel: ' . $e->getMessage()]);
+            exit;
+        }
     }
 
     public function poSave(): void {
@@ -1222,14 +1648,14 @@ class SarprasController extends Controller {
         if (
             empty($poNumber) ||
             empty($requestDate) ||
-            !in_array($poCategory, ['Perawatan', 'Peremajaan'], true) ||
+            !in_array($poCategory, ['Perawatan', 'Pengadaan Baru'], true) ||
             empty($reason) ||
             empty($procurementDivision) ||
             empty($deliveryDate) ||
             empty($deliveryLocation) ||
             empty($specialNotes)
         ) {
-            $this->setFlash('danger', 'Seluruh isian formulir PO wajib diisi lengkap oleh Sarpras (termasuk Kategori Dokumen Perawatan/Peremajaan, Tanggal Delivery, Lokasi Delivery, Alasan, dan Catatan Khusus).');
+            $this->setFlash('danger', 'Seluruh isian formulir PO wajib diisi lengkap oleh Sarpras (termasuk Kategori Dokumen Perawatan/Pengadaan Baru, Tanggal Delivery, Lokasi Delivery, Alasan, dan Catatan Khusus).');
             $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
             return;
         }
@@ -1247,6 +1673,7 @@ class SarprasController extends Controller {
         $costBurden = $_POST['cost_burden_unit'] ?? [];
         $isConsumables = $_POST['is_consumable'] ?? [];
         $catIds = $_POST['item_category_id'] ?? [];
+        $galleryPhotoPaths = $_POST['gallery_photo_path'] ?? [];
 
         if (empty($descriptions) || !is_array($descriptions)) {
             $this->setFlash('danger', 'Minimal harus ada 1 item barang yang diminta pada Formulir PO.');
@@ -1278,7 +1705,21 @@ class SarprasController extends Controller {
             $catIdVal = (int)($catIds[$i] ?? 0);
             $isConsVal = !empty($isConsumables[$i]) ? 1 : 0;
 
-            $hasPhoto = !empty($_FILES['item_photo']['name'][$i]) && ($_FILES['item_photo']['error'][$i] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK;
+            $hasUploadedPhoto = !empty($_FILES['item_photo']['name'][$i]) && ($_FILES['item_photo']['error'][$i] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK;
+            $selectedGalleryPath = trim((string)($galleryPhotoPaths[$i] ?? ''));
+            $hasGalleryPhoto = false;
+            if (!$hasUploadedPhoto && $selectedGalleryPath !== '') {
+                $galRow = Database::fetch(
+                    "SELECT id, file_path FROM po_photo_gallery WHERE unit_id = ? AND file_path = ? LIMIT 1",
+                    [$unitId, $selectedGalleryPath]
+                );
+                if ($galRow) {
+                    $hasGalleryPhoto = true;
+                    $selectedGalleryPath = $galRow['file_path'];
+                } else {
+                    $selectedGalleryPath = '';
+                }
+            }
 
             if (
                 $desc === '' ||
@@ -1291,9 +1732,9 @@ class SarprasController extends Controller {
                 !preg_match('/^\d{4}-\d{2}-\d{2}$/', $procTimeVal) ||
                 $costBurdenVal === '' ||
                 $catIdVal <= 0 ||
-                !$hasPhoto
+                (!$hasUploadedPhoto && !$hasGalleryPhoto)
             ) {
-                $this->setFlash('danger', "Semua kolom pada baris item ke-{$rowNumber} wajib diisi lengkap (termasuk Estimasi Anggaran > 0, Pos RAPBS bila YA, Tanggal Waktu Pengadaan, Kategori Aset, dan Foto Referensi).");
+                $this->setFlash('danger', "Semua kolom pada baris item ke-{$rowNumber} wajib diisi lengkap (termasuk Estimasi Anggaran > 0, Pos RAPBS bila YA, Tanggal Waktu Pengadaan, Kategori Aset, dan Foto Referensi dari upload atau Galeri Unit).");
                 $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
                 return;
             }
@@ -1350,6 +1791,7 @@ class SarprasController extends Controller {
                 'cost_burden_unit'      => $costBurdenVal,
                 'is_consumable'         => $isConsVal,
                 'category_id'           => $catIdVal,
+                'gallery_photo_path'    => $selectedGalleryPath,
             ];
             $rowNumber++;
         }
@@ -1393,7 +1835,7 @@ class SarprasController extends Controller {
 
         foreach ($validatedItems as $vItem) {
             $i = $vItem['orig_index'];
-            $itemPhotoPath = null;
+            $itemPhotoPath = !empty($vItem['gallery_photo_path']) ? $vItem['gallery_photo_path'] : null;
             if (!empty($_FILES['item_photo']['name'][$i]) && $_FILES['item_photo']['error'][$i] === UPLOAD_ERR_OK) {
                 $fileArr = [
                     'name'     => $_FILES['item_photo']['name'][$i],
@@ -1405,6 +1847,7 @@ class SarprasController extends Controller {
                 $up = Uploader::upload($fileArr, 'po_items');
                 if ($up['success']) {
                     $itemPhotoPath = $up['file_path'];
+                    $this->registerGalleryPhoto($unitId, $itemPhotoPath, $vItem['description']);
                 }
             }
 
@@ -1740,8 +2183,8 @@ class SarprasController extends Controller {
         $reviserName = $emp['nama'] ?? ($user['name'] ?? 'Direktur Pengadaan');
 
         $newCategory = trim($_POST['po_category'] ?? ($po['po_category'] ?? 'Perawatan'));
-        if (!in_array($newCategory, ['Perawatan', 'Peremajaan'], true)) {
-            $newCategory = $po['po_category'] ?: 'Perawatan';
+        if (!in_array($newCategory, ['Perawatan', 'Pengadaan Baru'], true)) {
+            $newCategory = ($po['po_category'] === 'Peremajaan') ? 'Pengadaan Baru' : ($po['po_category'] ?: 'Perawatan');
         }
         $newReason = trim($_POST['reason'] ?? $po['reason']);
         $newDeliveryDate = trim($_POST['delivery_date'] ?? ($po['delivery_date'] ?? ''));
@@ -2248,6 +2691,50 @@ class SarprasController extends Controller {
 
         $this->setFlash('success', "Pengerjaan PO {$po['po_number']} selesai dan surat jalan telah diunggah! Barang-barang telah otomatis dimasukkan ke dalam stok/inventaris sistem ({$stockAdded} item tercatat).{$rapbsInfoMsg}");
         $this->redirect(Auth::baseUrl() . '/sarpras/po/detail/' . $poId);
+    }
+
+    public function poDelete(): void {
+        $this->ensurePoEnhancementSchema();
+        $this->requireRole('operator_yayasan');
+        if (Auth::activeRoleName() !== 'operator_yayasan') {
+            $this->setFlash('danger', 'Akses ditolak: Hanya Operator Yayasan yang berwenang menghapus pengajuan PO.');
+            $this->redirect(Auth::baseUrl() . '/sarpras/po');
+            return;
+        }
+
+        $poId = (int)($_POST['po_id'] ?? 0);
+        $po = Database::fetch("SELECT * FROM purchase_orders WHERE id = ?", [$poId]);
+        if (!$po) {
+            $this->setFlash('danger', 'Data Purchase Order tidak ditemukan.');
+            $this->redirect(Auth::baseUrl() . '/sarpras/po');
+            return;
+        }
+
+        // Rollback pemotongan RAPBS jika PO sudah pernah direalisasikan
+        $trxRows = Database::fetchAll("SELECT * FROM rapbs_po_transactions WHERE po_id = ?", [$poId]);
+        foreach ($trxRows as $trx) {
+            $amt = (float)($trx['amount'] ?? 0);
+            $rid = (int)($trx['rapbs_item_id'] ?? 0);
+            if ($amt > 0 && $rid > 0) {
+                Database::execute(
+                    "UPDATE rapbs_items SET real_amount = GREATEST(0, COALESCE(real_amount, 0) - ?) WHERE id = ?",
+                    [$amt, $rid]
+                );
+            }
+        }
+        Database::execute("DELETE FROM rapbs_po_transactions WHERE po_id = ?", [$poId]);
+
+        // Hapus stok aset otomatis yang berasal dari PO ini jika ada
+        Database::execute("DELETE FROM assets WHERE po_id = ?", [$poId]);
+
+        // Hapus riwayat revisi, item PO, dan header PO (foto galeri tetap dipertahankan)
+        Database::execute("DELETE FROM purchase_order_revisions WHERE po_id = ?", [$poId]);
+        Database::execute("DELETE FROM purchase_order_items WHERE po_id = ?", [$poId]);
+        Database::execute("DELETE FROM purchase_orders WHERE id = ?", [$poId]);
+
+        AuditLog::log('DELETE_PURCHASE_ORDER', 'purchase_orders', $poId, $po, null);
+        $this->setFlash('success', "Pengajuan PO {$po['po_number']} berhasil dihapus permanen (beserta rollback anggaran RAPBS & aset hasil test bila ada).");
+        $this->redirect(Auth::baseUrl() . '/sarpras/po');
     }
 
     // --- CETAK / PRINT FORMULIR PERMINTAAN BARANG (PO) ---

@@ -291,4 +291,12 @@ try {
     echo "[SKIP] Migrasi SMTP Kepsek & PO-RAPBS: " . $e->getMessage() . "\n";
 }
 
+// 19. Migrasi Galeri Foto PO Per Unit & Penggantian Kategori 'Peremajaan' -> 'Pengadaan Baru'
+try {
+    require_once __DIR__ . '/migrate_po_gallery_and_category.php';
+    echo "[OK] Migrasi Galeri Foto PO & Kategori Pengadaan Baru selesai.\n";
+} catch (\Throwable $e) {
+    echo "[SKIP] Migrasi Galeri Foto PO: " . $e->getMessage() . "\n";
+}
+
 echo "=== MIGRASI SELESAI DENGAN SUKSES! ===\n";

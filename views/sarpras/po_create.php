@@ -34,7 +34,30 @@ $initialUnitId = (int)($unit['id'] ?? 2);
 
     <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; font-size: 13px; color: #1e40af; display: flex; align-items: center; gap: 10px;">
         <i class="fa-solid fa-circle-exclamation" style="font-size: 16px;"></i>
-        <span><strong>Perhatian:</strong> Seluruh isian formulir PO (termasuk Kategori Dokumen, Tanggal Delivery, Spesifikasi Item, Tanggal Waktu Pengadaan, Kategori Aset, Foto Referensi, dan Catatan Khusus) <strong>wajib diisi lengkap oleh Sarpras</strong>.</span>
+        <span><strong>Perhatian:</strong> Seluruh isian formulir PO (termasuk Kategori Dokumen, Tanggal Delivery, Spesifikasi Item, Tanggal Waktu Pengadaan, Kategori Aset, Foto Referensi dari upload/Galeri Unit, dan Catatan Khusus) <strong>wajib diisi lengkap oleh Sarpras</strong>.</span>
+    </div>
+
+    <!-- IMPORT EXCEL PO & VERIFIKASI OTOMATIS -->
+    <div class="card" style="margin-bottom: 20px; border: 1px solid #99f6e4; background: #f0fdfa; border-radius: 12px;">
+        <div class="card-body" style="padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;">
+            <div>
+                <div style="font-size: 14px; font-weight: 800; color: #0f766e;">
+                    <i class="fa-solid fa-file-excel me-1"></i> Import Pengisian Form PO dari Excel (Dengan Verifikasi)
+                </div>
+                <div style="font-size: 12px; color: #047857; margin-top: 2px;">
+                    Unduh template Excel unit Anda, isi data header &amp; daftar barang, lalu unggah untuk diverifikasi sebelum mengisi form otomatis. Foto tetap diupload manual atau dipilih dari Galeri Unit.
+                </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <button type="button" class="btn btn-outline" onclick="downloadPoExcelTemplate()" style="border-color: #0f766e; color: #0f766e; font-weight: 700;">
+                    <i class="fa-solid fa-download me-1"></i> Unduh Template Excel PO
+                </button>
+                <input type="file" id="poExcelFileInput" accept=".xlsx,.xls" class="form-control" style="width: 220px; font-size: 12px; background: #ffffff;">
+                <button type="button" class="btn btn-primary" onclick="uploadAndVerifyPoExcel()" style="font-weight: 700;">
+                    <i class="fa-solid fa-magnifying-glass-chart me-1"></i> Upload &amp; Verifikasi Excel
+                </button>
+            </div>
+        </div>
     </div>
 
     <!-- HEADER KOP & INFORMASI DASAR PO -->
@@ -68,7 +91,7 @@ $initialUnitId = (int)($unit['id'] ?? 2);
                     <select name="po_category" class="form-control" required style="font-weight: 700; color: #0f766e;">
                         <option value="">-- Pilih Kategori Dokumen --</option>
                         <option value="Perawatan">Perawatan (Pemeliharaan / Perbaikan)</option>
-                        <option value="Peremajaan">Peremajaan (Penggantian / Pembaharuan)</option>
+                        <option value="Pengadaan Baru">Pengadaan Baru</option>
                     </select>
                 </div>
 
@@ -240,7 +263,18 @@ $initialUnitId = (int)($unit['id'] ?? 2);
                                 </label>
                             </td>
                             <td style="padding: 10px 6px;">
-                                <input type="file" name="item_photo[0]" class="form-control" accept="image/*" required style="font-size: 11px; padding: 4px 6px;">
+                                <input type="file" name="item_photo[0]" class="form-control item-photo-file-input" accept="image/*" required onchange="onManualPhotoSelected(this)" style="font-size: 11px; padding: 4px 6px; margin-bottom: 4px;">
+                                <input type="hidden" name="gallery_photo_path[0]" class="gallery-photo-path-input" value="">
+                                <button type="button" class="btn btn-sm btn-outline" onclick="openPoGalleryModal(this)" style="font-size: 11px; padding: 3px 8px; width: 100%; border-color: #0f766e; color: #0f766e; font-weight: 600;">
+                                    <i class="fa-solid fa-images me-1"></i> Pilih dari Galeri Unit
+                                </button>
+                                <div class="gallery-preview-box" style="display: none; margin-top: 6px; padding: 4px; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 6px; align-items: center; gap: 6px;">
+                                    <img src="" class="gallery-preview-img" alt="Galeri" style="width: 34px; height: 34px; object-fit: cover; border-radius: 4px;">
+                                    <div style="flex: 1; min-width: 0;">
+                                        <div class="gallery-preview-label" style="font-size: 10px; font-weight: 700; color: #0f766e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></div>
+                                        <button type="button" onclick="clearGalleryPhoto(this)" style="background: none; border: none; padding: 0; font-size: 10px; color: #dc2626; cursor: pointer; font-weight: 600;">Hapus pilihan</button>
+                                    </div>
+                                </div>
                             </td>
                             <td style="text-align: center; padding: 10px 4px;">
                                 <button type="button" class="btn btn-sm btn-outline text-danger" onclick="removeRow(this)" title="Hapus baris">
@@ -290,13 +324,56 @@ $initialUnitId = (int)($unit['id'] ?? 2);
     </div>
 </form>
 
+<!-- MODAL VERIFIKASI HASIL UPLOAD EXCEL PO -->
+<div id="poExcelVerifyModal" style="display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.55); z-index: 1060; align-items: center; justify-content: center; padding: 16px;">
+    <div style="background: #ffffff; border-radius: 12px; width: 100%; max-width: 1040px; max-height: 90vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.25);">
+        <div style="padding: 16px 20px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; background: #f0fdfa;">
+            <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: #0f766e;">
+                <i class="fa-solid fa-clipboard-check me-2"></i> Halaman Verifikasi Import Excel PO
+            </h3>
+            <button type="button" onclick="closePoExcelVerifyModal()" style="background: none; border: none; font-size: 22px; cursor: pointer; color: #64748b;">&times;</button>
+        </div>
+        <div style="padding: 18px 20px; overflow-y: auto; flex: 1;" id="poExcelVerifyBody"></div>
+        <div style="padding: 14px 20px; border-top: 1px solid #e2e8f0; background: #f8fafc; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div style="font-size: 12px; color: #92400e; font-weight: 600;">
+                <i class="fa-solid fa-camera me-1"></i> Setelah diterapkan ke form, silakan lengkapi Foto Referensi tiap item (upload manual atau pilih dari Galeri Unit).
+            </div>
+            <div style="display: flex; gap: 8px;">
+                <button type="button" class="btn btn-outline" onclick="closePoExcelVerifyModal()">Batal</button>
+                <button type="button" class="btn btn-primary" onclick="applyVerifiedExcelToForm()" style="font-weight: 700;">
+                    <i class="fa-solid fa-check-double me-1"></i> Terapkan ke Formulir PO
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL GALERI FOTO REFERENSI PO UNIT -->
+<div id="poGalleryModal" style="display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.55); z-index: 1065; align-items: center; justify-content: center; padding: 16px;">
+    <div style="background: #ffffff; border-radius: 12px; width: 100%; max-width: 860px; max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.25);">
+        <div style="padding: 16px 20px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; background: #f8fafc;">
+            <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: #0f172a;">
+                <i class="fa-solid fa-images text-primary me-2"></i> Galeri Foto Referensi Unit Sekolah
+            </h3>
+            <button type="button" onclick="closePoGalleryModal()" style="background: none; border: none; font-size: 22px; cursor: pointer; color: #64748b;">&times;</button>
+        </div>
+        <div style="padding: 14px 20px; border-bottom: 1px solid #f1f5f9;">
+            <input type="text" id="poGallerySearchInput" class="form-control" placeholder="Cari nama barang di galeri unit..." oninput="renderPoGalleryGrid()">
+        </div>
+        <div style="padding: 18px 20px; overflow-y: auto; flex: 1;" id="poGalleryGridContainer"></div>
+    </div>
+</div>
+
 <script>
 let rowIndex = 1;
 const assetsByUnit = <?= json_encode($assetsByUnit, JSON_UNESCAPED_UNICODE) ?>;
 const locationsByUnit = <?= json_encode($locationsByUnit, JSON_UNESCAPED_UNICODE) ?>;
 const subUnitsByUnit = <?= json_encode($subUnitsByUnit, JSON_UNESCAPED_UNICODE) ?>;
 const rapbsByUnit = <?= json_encode($rapbsByUnit ?? [], JSON_UNESCAPED_UNICODE) ?>;
+const galleryByUnit = <?= json_encode($galleryByUnit ?? [], JSON_UNESCAPED_UNICODE) ?>;
 const categories = <?= json_encode($categories, JSON_UNESCAPED_UNICODE) ?>;
+let verifiedExcelPayload = null;
+let activeGalleryRow = null;
 
 const categoryOptionsHtml = `
     <option value="">-- Kategori --</option>
@@ -658,7 +735,18 @@ function addItemRow() {
             </label>
         </td>
         <td style="padding: 10px 6px;">
-            <input type="file" name="item_photo[${rowIndex}]" class="form-control" accept="image/*" required style="font-size: 11px; padding: 4px 6px;">
+            <input type="file" name="item_photo[${rowIndex}]" class="form-control item-photo-file-input" accept="image/*" required onchange="onManualPhotoSelected(this)" style="font-size: 11px; padding: 4px 6px; margin-bottom: 4px;">
+            <input type="hidden" name="gallery_photo_path[${rowIndex}]" class="gallery-photo-path-input" value="">
+            <button type="button" class="btn btn-sm btn-outline" onclick="openPoGalleryModal(this)" style="font-size: 11px; padding: 3px 8px; width: 100%; border-color: #0f766e; color: #0f766e; font-weight: 600;">
+                <i class="fa-solid fa-images me-1"></i> Pilih dari Galeri Unit
+            </button>
+            <div class="gallery-preview-box" style="display: none; margin-top: 6px; padding: 4px; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 6px; align-items: center; gap: 6px;">
+                <img src="" class="gallery-preview-img" alt="Galeri" style="width: 34px; height: 34px; object-fit: cover; border-radius: 4px;">
+                <div style="flex: 1; min-width: 0;">
+                    <div class="gallery-preview-label" style="font-size: 10px; font-weight: 700; color: #0f766e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></div>
+                    <button type="button" onclick="clearGalleryPhoto(this)" style="background: none; border: none; padding: 0; font-size: 10px; color: #dc2626; cursor: pointer; font-weight: 600;">Hapus pilihan</button>
+                </div>
+            </div>
         </td>
         <td style="text-align: center; padding: 10px 4px;">
             <button type="button" class="btn btn-sm btn-outline text-danger" onclick="removeRow(this)" title="Hapus baris">
@@ -689,6 +777,250 @@ function renumberRows() {
     rows.forEach((r, idx) => {
         r.querySelector('.row-number').innerText = idx + 1;
     });
+}
+
+function downloadPoExcelTemplate() {
+    const uid = getCurrentUnitId();
+    window.location.href = `<?= $baseUrl ?>/sarpras/po/template-excel?unit_id=${uid}`;
+}
+
+function closePoExcelVerifyModal() {
+    document.getElementById('poExcelVerifyModal').style.display = 'none';
+}
+
+async function uploadAndVerifyPoExcel() {
+    const fileInp = document.getElementById('poExcelFileInput');
+    if (!fileInp || !fileInp.files || !fileInp.files[0]) {
+        alert('Pilih file Excel (.xlsx / .xls) terlebih dahulu.');
+        return;
+    }
+    const csrfToken = document.querySelector('#poForm input[name="_csrf_token"]')?.value || '';
+    const fd = new FormData();
+    fd.append('excel_file', fileInp.files[0]);
+    fd.append('unit_id', getCurrentUnitId());
+    fd.append('_csrf_token', csrfToken);
+
+    try {
+        const res = await fetch('<?= $baseUrl ?>/sarpras/po/parse-excel', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!data.success) {
+            alert(data.message || 'Gagal memverifikasi file Excel.');
+            return;
+        }
+        verifiedExcelPayload = data;
+        renderExcelVerifyModal(data);
+        document.getElementById('poExcelVerifyModal').style.display = 'flex';
+    } catch (e) {
+        alert('Terjadi kesalahan saat mengunggah/memverifikasi file Excel.');
+    }
+}
+
+function renderExcelVerifyModal(data) {
+    const h = data.header || {};
+    const s = data.summary || {};
+    const items = data.items || [];
+    let warnHtml = '';
+    if (s.over_budget_warnings && s.over_budget_warnings.length > 0) {
+        warnHtml = `<div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-size:12.5px;font-weight:700;">
+            <i class="fa-solid fa-triangle-exclamation me-1"></i> Peringatan Over-Budget:<ul style="margin:4px 0 0 18px;padding:0;">${s.over_budget_warnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>
+        </div>`;
+    }
+
+    const rowsHtml = items.map((it, idx) => {
+        const hasIssue = it.issues && it.issues.length > 0;
+        const badge = hasIssue
+            ? `<span class="badge badge-warning" style="font-size:11px;">Perlu Dicek: ${escapeHtml(it.issues.join(', '))}</span>`
+            : `<span class="badge badge-success" style="font-size:11px;">Valid</span>`;
+        return `<tr style="border-bottom:1px solid #f1f5f9;">
+            <td style="padding:8px;text-align:center;font-weight:700;">${idx + 1}</td>
+            <td style="padding:8px;"><strong>${escapeHtml(it.description)}</strong><br><small style="color:#64748b;">${escapeHtml(it.specs)}</small></td>
+            <td style="padding:8px;">${escapeHtml(it.rapbs)} — ${escapeHtml(it.rapbs_label)}</td>
+            <td style="padding:8px;text-align:center;">${it.quantity_ordered} ${escapeHtml(it.unit_of_measure)}</td>
+            <td style="padding:8px;text-align:right;font-weight:700;">${formatRupiahJs(it.subtotal)}</td>
+            <td style="padding:8px;">${escapeHtml(it.procurement_time)}</td>
+            <td style="padding:8px;">${badge}</td>
+        </tr>`;
+    }).join('');
+
+    document.getElementById('poExcelVerifyBody').innerHTML = `
+        ${warnHtml}
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin-bottom:14px;font-size:12.5px;">
+            <div><strong>Kategori:</strong> ${escapeHtml(h.po_category)}</div>
+            <div><strong>Tgl Pengajuan:</strong> ${escapeHtml(h.request_date)}</div>
+            <div><strong>Tgl Delivery:</strong> ${escapeHtml(h.delivery_date)}</div>
+            <div><strong>Lokasi Delivery:</strong> ${escapeHtml(h.delivery_location)}</div>
+            <div><strong>Total Item:</strong> ${s.total_items} (${s.valid_count} valid, ${s.warning_count} perlu dicek)</div>
+            <div><strong>Total Estimasi:</strong> <span style="color:#0f766e;font-weight:800;">${formatRupiahJs(s.grand_total)}</span></div>
+        </div>
+        <div class="table-responsive" style="border:1px solid #e2e8f0;border-radius:8px;">
+            <table class="table" style="width:100%;margin:0;font-size:12px;">
+                <thead>
+                    <tr style="background:#0f766e;color:#fff;">
+                        <th style="padding:8px;text-align:center;">No</th>
+                        <th style="padding:8px;">Deskripsi &amp; Spesifikasi</th>
+                        <th style="padding:8px;">Pos RAPBS</th>
+                        <th style="padding:8px;text-align:center;">Order</th>
+                        <th style="padding:8px;text-align:right;">Subtotal</th>
+                        <th style="padding:8px;">Waktu Pengadaan</th>
+                        <th style="padding:8px;">Status Verifikasi</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+            </table>
+        </div>
+    `;
+}
+
+function applyVerifiedExcelToForm() {
+    if (!verifiedExcelPayload) return;
+    const h = verifiedExcelPayload.header || {};
+    const items = verifiedExcelPayload.items || [];
+
+    const setVal = (sel, val) => { const el = document.querySelector(sel); if (el && val !== undefined && val !== null) el.value = val; };
+    setVal('select[name="po_category"]', h.po_category || 'Perawatan');
+    setVal('input[name="request_date"]', h.request_date || '');
+    setVal('input[name="delivery_date"]', h.delivery_date || '');
+    setVal('input[name="reason"]', h.reason || '');
+    setVal('textarea[name="special_notes"]', h.special_notes || '');
+    const chkCon = document.getElementById('needsContractor');
+    if (chkCon) chkCon.checked = (parseInt(h.needs_contractor || 0, 10) === 1);
+
+    const locSelect = document.getElementById('deliveryLocationSelect');
+    const customLoc = document.getElementById('customDeliveryLocationInput');
+    if (locSelect && h.delivery_location) {
+        const matchedOpt = Array.from(locSelect.options).find(o => o.value.toLowerCase() === h.delivery_location.toLowerCase());
+        if (matchedOpt) {
+            locSelect.value = matchedOpt.value;
+            onDeliveryLocationChange(locSelect);
+        } else {
+            locSelect.value = '__CUSTOM__';
+            onDeliveryLocationChange(locSelect);
+            if (customLoc) customLoc.value = h.delivery_location;
+        }
+    }
+
+    const tbody = document.getElementById('itemsTbody');
+    while (tbody.children.length > 1) {
+        tbody.lastElementChild.remove();
+    }
+    for (let i = 1; i < items.length; i++) {
+        addItemRow();
+    }
+
+    const rows = document.querySelectorAll('#itemsTbody .item-row');
+    items.forEach((it, idx) => {
+        const row = rows[idx];
+        if (!row) return;
+        const setRowVal = (sel, val) => { const el = row.querySelector(sel); if (el) el.value = val; };
+        setRowVal('.item-desc-input', it.description || '');
+        setRowVal('input[name^="specs"]', it.specs || '');
+        setRowVal('.rapbs-mode-select', it.rapbs || 'YA');
+        onRapbsModeChange(row.querySelector('.rapbs-mode-select'));
+        if (it.rapbs === 'YA' && it.rapbs_item_id) {
+            setRowVal('.rapbs-item-select', String(it.rapbs_item_id));
+        }
+        setRowVal('input[name^="unit_of_measure"]', it.unit_of_measure || 'unit');
+        setRowVal('.stock-pos-input', it.stock_position ?? 0);
+        setRowVal('.qty-order-input', it.quantity_ordered ?? 1);
+        setRowVal('.est-price-input', it.estimated_unit_price ?? '');
+        setRowVal('input[name^="procurement_time"]', it.procurement_time || '');
+
+        const cbSel = row.querySelector('.cost-burden-select');
+        const cbCustom = row.querySelector('.custom-cost-burden-input');
+        if (cbSel && it.cost_burden_unit) {
+            const mCb = Array.from(cbSel.options).find(o => o.value.toLowerCase() === it.cost_burden_unit.toLowerCase());
+            if (mCb) {
+                cbSel.value = mCb.value;
+                onCostBurdenChange(cbSel);
+            } else {
+                cbSel.value = '__CUSTOM__';
+                onCostBurdenChange(cbSel);
+                if (cbCustom) cbCustom.value = it.cost_burden_unit;
+            }
+        }
+        if (it.category_id) {
+            setRowVal('select[name^="item_category_id"]', String(it.category_id));
+        }
+        const chkCons = row.querySelector('input[type="checkbox"][name^="is_consumable"]');
+        if (chkCons) chkCons.checked = (parseInt(it.is_consumable || 0, 10) === 1);
+    });
+
+    recalculatePoBudget();
+    closePoExcelVerifyModal();
+}
+
+function openPoGalleryModal(btn) {
+    activeGalleryRow = btn.closest('.item-row');
+    document.getElementById('poGallerySearchInput').value = '';
+    renderPoGalleryGrid();
+    document.getElementById('poGalleryModal').style.display = 'flex';
+}
+
+function closePoGalleryModal() {
+    document.getElementById('poGalleryModal').style.display = 'none';
+    activeGalleryRow = null;
+}
+
+function renderPoGalleryGrid() {
+    const uid = getCurrentUnitId();
+    const list = galleryByUnit[uid] || [];
+    const q = (document.getElementById('poGallerySearchInput')?.value || '').trim().toLowerCase();
+    const filtered = q ? list.filter(g => (g.label || '').toLowerCase().includes(q)) : list;
+    const container = document.getElementById('poGalleryGridContainer');
+
+    if (filtered.length === 0) {
+        container.innerHTML = `<div style="text-align:center;padding:32px;color:#64748b;">Belum ada foto tersimpan di Galeri Unit ini${q ? ' untuk kata kunci tersebut' : ''}. Upload foto saat membuat PO agar otomatis tersimpan ke galeri.</div>`;
+        return;
+    }
+
+    container.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px;">
+        ${filtered.map(g => {
+            const imgUrl = `<?= $baseUrl ?>/sarpras/file/view?file=${encodeURIComponent(g.file_path)}`;
+            return `<div onclick="selectGalleryPhoto('${escapeHtml(g.file_path)}', '${escapeHtml(g.label)}')" style="border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;cursor:pointer;background:#fff;transition:transform 0.15s;" onmouseover="this.style.borderColor='#0f766e'" onmouseout="this.style.borderColor='#cbd5e1'">
+                <img src="${imgUrl}" alt="${escapeHtml(g.label)}" style="width:100%;height:120px;object-fit:cover;background:#f8fafc;">
+                <div style="padding:8px;font-size:12px;font-weight:700;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(g.label)}</div>
+            </div>`;
+        }).join('')}
+    </div>`;
+}
+
+function selectGalleryPhoto(filePath, label) {
+    if (!activeGalleryRow) return;
+    const hiddenInp = activeGalleryRow.querySelector('.gallery-photo-path-input');
+    const fileInp = activeGalleryRow.querySelector('.item-photo-file-input');
+    const prevBox = activeGalleryRow.querySelector('.gallery-preview-box');
+    const prevImg = activeGalleryRow.querySelector('.gallery-preview-img');
+    const prevLbl = activeGalleryRow.querySelector('.gallery-preview-label');
+
+    if (hiddenInp) hiddenInp.value = filePath;
+    if (fileInp) { fileInp.value = ''; fileInp.required = false; }
+    if (prevImg) prevImg.src = `<?= $baseUrl ?>/sarpras/file/view?file=${encodeURIComponent(filePath)}`;
+    if (prevLbl) prevLbl.textContent = label || 'Foto Galeri Unit';
+    if (prevBox) prevBox.style.display = 'flex';
+    closePoGalleryModal();
+}
+
+function clearGalleryPhoto(btn) {
+    const row = btn.closest('.item-row');
+    if (!row) return;
+    const hiddenInp = row.querySelector('.gallery-photo-path-input');
+    const fileInp = row.querySelector('.item-photo-file-input');
+    const prevBox = row.querySelector('.gallery-preview-box');
+    if (hiddenInp) hiddenInp.value = '';
+    if (fileInp) fileInp.required = true;
+    if (prevBox) prevBox.style.display = 'none';
+}
+
+function onManualPhotoSelected(fileInp) {
+    const row = fileInp.closest('.item-row');
+    if (!row) return;
+    if (fileInp.files && fileInp.files.length > 0) {
+        const hiddenInp = row.querySelector('.gallery-photo-path-input');
+        const prevBox = row.querySelector('.gallery-preview-box');
+        if (hiddenInp) hiddenInp.value = '';
+        if (prevBox) prevBox.style.display = 'none';
+        fileInp.required = true;
+    }
 }
 
 // Inisialisasi dropdown lokasi, beban, dan aset saat pertama kali form dimuat

@@ -62,7 +62,7 @@ $role = $access['activeRole'];
                 <select name="po_category" class="form-control" onchange="this.form.submit()">
                     <option value="">Semua Kategori</option>
                     <option value="Perawatan" <?= (($categoryFilter ?? '') === 'Perawatan') ? 'selected' : '' ?>>Perawatan</option>
-                    <option value="Peremajaan" <?= (($categoryFilter ?? '') === 'Peremajaan') ? 'selected' : '' ?>>Peremajaan</option>
+                    <option value="Pengadaan Baru" <?= (($categoryFilter ?? '') === 'Pengadaan Baru') ? 'selected' : '' ?>>Pengadaan Baru</option>
                 </select>
             </div>
 
@@ -150,9 +150,10 @@ $role = $access['activeRole'];
                                     <?php endif; ?>
                                 </td>
                                 <td style="padding: 12px 18px;">
-                                    <?php if ($poCat === 'Peremajaan'): ?>
+                                    <?php $displayCat = ($poCat === 'Peremajaan') ? 'Pengadaan Baru' : $poCat; ?>
+                                    <?php if ($displayCat === 'Pengadaan Baru'): ?>
                                         <span class="badge" style="background: #ede9fe; color: #5b21b6; border: 1px solid #ddd6fe; font-size: 11px; font-weight: 700;">
-                                            Peremajaan
+                                            Pengadaan Baru
                                         </span>
                                     <?php else: ?>
                                         <span class="badge" style="background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; font-size: 11px; font-weight: 700;">
@@ -214,6 +215,15 @@ $role = $access['activeRole'];
                                         <a href="<?= $baseUrl ?>/sarpras/po/print/<?= $o['id'] ?>" target="_blank" class="btn btn-sm btn-outline" style="border-color: #0f766e; color: #0f766e;" title="Cetak Formulir PO">
                                             <i class="fa-solid fa-print"></i> Cetak
                                         </a>
+                                        <?php if ($role === 'operator_yayasan'): ?>
+                                            <form method="POST" action="<?= $baseUrl ?>/sarpras/po/delete" style="display:inline;" onsubmit="return confirm('HAPUS PERMANEN pengajuan PO <?= SecurityHelper::escape($o['po_number']) ?>? Jika sudah terealisasi, pemotongan RAPBS &amp; stok aset test juga akan dikembalikan.')">
+                                                <?= $csrfField ?>
+                                                <input type="hidden" name="po_id" value="<?= (int)$o['id'] ?>">
+                                                <button type="submit" class="btn btn-sm btn-danger" title="Hapus Pengajuan PO (Khusus Operator Yayasan)">
+                                                    <i class="fa-solid fa-trash"></i> Hapus
+                                                </button>
+                                            </form>
+                                        <?php endif; ?>
                                     </div>
                                 </td>
                             </tr>
