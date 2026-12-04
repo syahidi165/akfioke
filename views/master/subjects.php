@@ -1824,8 +1824,11 @@ function openAssignModalForClass(classId) {
     if (sel) sel.value = String(classId);
 }
 
-function upsertAssignmentLocal(row, scheduleCount = null) {
-    const idx = POS_DATA.assignments.findIndex(a => Number(a.subject_id) === Number(row.subject_id) && Number(a.class_id) === Number(row.class_id));
+function upsertAssignmentLocal(row, scheduleCount = null, allowMulti = false) {
+    let idx = POS_DATA.assignments.findIndex(a => Number(a.id) === Number(row.id));
+    if (idx < 0 && !allowMulti) {
+        idx = POS_DATA.assignments.findIndex(a => Number(a.subject_id) === Number(row.subject_id) && Number(a.class_id) === Number(row.class_id));
+    }
     if (idx >= 0) {
         POS_DATA.assignments[idx] = row;
     } else {
@@ -1850,10 +1853,10 @@ async function assignSingle(employeeId, subjectId, classId, isUndo = false) {
         });
         if (Array.isArray(res.synced_halaqah_teachers) && res.synced_halaqah_teachers.length > 0) {
             POS_DATA.assignments = POS_DATA.assignments.filter(a => !(Number(a.class_id) === Number(classId) && Number(a.subject_id) === Number(subjectId)));
-            res.synced_halaqah_teachers.forEach(r => upsertAssignmentLocal(r, res.schedule_count));
+            res.synced_halaqah_teachers.forEach(r => upsertAssignmentLocal(r, res.schedule_count, true));
         } else {
             const row = res.assignment;
-            upsertAssignmentLocal(row, res.schedule_count);
+            upsertAssignmentLocal(row, res.schedule_count, false);
         }
         const row = res.assignment;
         renderBankTeachers();
@@ -1959,7 +1962,7 @@ async function submitQuickSubjects() {
             class_id: quickModalContext.classId,
             subject_ids: ids
         });
-        (res.assignments || []).forEach(r => upsertAssignmentLocal(r));
+        (res.assignments || []).forEach(r => upsertAssignmentLocal(r, null, true));
         closeQuickSubjectModal();
         renderBankTeachers();
         renderClassBoard();
@@ -2011,7 +2014,7 @@ async function submitParallelClasses() {
             subject_id: parallelModalContext.subjectId,
             class_ids: classIds
         });
-        (res.assignments || []).forEach(r => upsertAssignmentLocal(r));
+        (res.assignments || []).forEach(r => upsertAssignmentLocal(r, null, true));
         closeParallelModal();
         renderBankTeachers();
         renderClassBoard();
@@ -2052,7 +2055,7 @@ async function submitCopyClass() {
             target_class_id: copyModalTargetClassId,
             overwrite: overwrite
         });
-        (res.assignments || []).forEach(r => upsertAssignmentLocal(r));
+        (res.assignments || []).forEach(r => upsertAssignmentLocal(r, null, true));
         closeCopyClassModal();
         renderBankTeachers();
         renderClassBoard();

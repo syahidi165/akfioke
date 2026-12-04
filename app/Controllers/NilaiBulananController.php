@@ -420,12 +420,12 @@ class NilaiBulananController extends Controller {
 
     // --- 2. LEDGER NILAI KELAS ---
     public function ledger(): void {
-        $this->requireRole(['walas', 'waka_kurikulum', 'kepala_sekolah', 'deputi_pendidikan']);
+        $this->requireRole(['walas', 'guru_tk', 'waka_kurikulum', 'kepala_sekolah', 'deputi_pendidikan']);
         $unitId = Auth::unitId();
         $taId = Auth::academicYearId();
         $isExecutive = Auth::hasAnyRole(['waka_kurikulum', 'kepala_sekolah', 'deputi_pendidikan', 'operator_yayasan']);
 
-        if (!$isExecutive && Auth::hasRole('walas')) {
+        if (!$isExecutive && Auth::hasAnyRole(['walas', 'guru_tk'])) {
             // Isolasi Walas: hanya kelas pada unit & TA aktif yang diampunya sebagai wali kelas
             $classes = Auth::walasClasses($unitId, $taId);
 
@@ -484,13 +484,13 @@ class NilaiBulananController extends Controller {
     }
 
     public function exportLedgerXlsx(): void {
-        $this->requireRole(['walas', 'waka_kurikulum', 'kepala_sekolah', 'deputi_pendidikan']);
+        $this->requireRole(['walas', 'guru_tk', 'waka_kurikulum', 'kepala_sekolah', 'deputi_pendidikan']);
         $taId = Auth::academicYearId();
         $classId = (int)($_GET['class_id'] ?? 0);
         $monthNum = (int)($_GET['month_num'] ?? date('n'));
         $isExecutive = Auth::hasAnyRole(['waka_kurikulum', 'kepala_sekolah', 'deputi_pendidikan', 'operator_yayasan']);
 
-        if (!$isExecutive && Auth::hasRole('walas')) {
+        if (!$isExecutive && Auth::hasAnyRole(['walas', 'guru_tk'])) {
             if (!Auth::isWalasOfClass($classId, $taId)) {
                 http_response_code(403);
                 die('Akses Ditolak: Anda hanya memiliki wewenang mengunduh ledger untuk kelas binaan Anda.');
@@ -525,14 +525,14 @@ class NilaiBulananController extends Controller {
     }
 
     public function exportLedgerPdf(): void {
-        $this->requireRole(['walas', 'waka_kurikulum', 'kepala_sekolah', 'deputi_pendidikan']);
+        $this->requireRole(['walas', 'guru_tk', 'waka_kurikulum', 'kepala_sekolah', 'deputi_pendidikan']);
         $taId = Auth::academicYearId();
         $unitId = Auth::unitId();
         $classId = (int)($_GET['class_id'] ?? 0);
         $monthNum = (int)($_GET['month_num'] ?? date('n'));
         $isExecutive = Auth::hasAnyRole(['waka_kurikulum', 'kepala_sekolah', 'deputi_pendidikan', 'operator_yayasan']);
 
-        if (!$isExecutive && Auth::hasRole('walas')) {
+        if (!$isExecutive && Auth::hasAnyRole(['walas', 'guru_tk'])) {
             if (!Auth::isWalasOfClass($classId, $taId)) {
                 http_response_code(403);
                 die('Akses Ditolak: Anda hanya memiliki wewenang mengunduh ledger untuk kelas binaan Anda.');
@@ -608,7 +608,7 @@ class NilaiBulananController extends Controller {
 
     // --- 3. PRINT RAPOR BULANAN SISWA (PDF) ---
     public function printRaporBulanan(string $id): void {
-        $this->requireRole(['walas', 'kepala_sekolah', 'orang_tua']);
+        $this->requireRole(['walas', 'guru_tk', 'kepala_sekolah', 'orang_tua']);
         $studentId = (int)$id;
         $monthNum = (int)($_GET['month_num'] ?? date('n'));
         $taId = Auth::academicYearId();
@@ -661,7 +661,7 @@ class NilaiBulananController extends Controller {
             }
         }
 
-        if (Auth::hasRole('walas')) {
+        if (Auth::hasAnyRole(['walas', 'guru_tk'])) {
             if (!Auth::isWalasOfClass((int)$student['class_id'])) {
                 http_response_code(403);
                 die('Akses ditolak: Anda hanya berwenang mencetak rapor santri pada kelas binaan Anda.');
@@ -789,7 +789,7 @@ class NilaiBulananController extends Controller {
     }
 
     public function printRaporGabungan(string $id): void {
-        $this->requireRole(['walas', 'kepala_sekolah', 'orang_tua']);
+        $this->requireRole(['walas', 'guru_tk', 'kepala_sekolah', 'orang_tua']);
         $studentId = (int)$id;
         $monthNum = (int)($_GET['month_num'] ?? date('n'));
         $taId = Auth::academicYearId();
@@ -842,7 +842,7 @@ class NilaiBulananController extends Controller {
             }
         }
 
-        if (Auth::hasRole('walas')) {
+        if (Auth::hasAnyRole(['walas', 'guru_tk'])) {
             if (!Auth::isWalasOfClass((int)$student['class_id'])) {
                 http_response_code(403);
                 die('Akses ditolak: Anda hanya berwenang mencetak rapor santri pada kelas binaan Anda.');

@@ -472,11 +472,11 @@ class PanitiaLombaController extends Controller {
 
     // --- 4. PRESTASI SISWA OLEH WALI KELAS (LOMBA SWASTA / EKSTERNAL) ---
     public function prestasiWalasIndex(): void {
-        $this->requireRole(['walas', 'waka_kesiswaan', 'kepala_sekolah']);
+        $this->requireRole(['walas', 'guru_tk', 'waka_kesiswaan', 'kepala_sekolah']);
         $unitId = Auth::unitId();
         $taId = Auth::academicYearId();
         $activeRole = Auth::activeRoleName();
-        $isWalas = ($activeRole === 'walas');
+        $isWalas = in_array($activeRole, ['walas', 'guru_tk'], true);
 
         $myClass = null;
         if ($isWalas) {
@@ -531,7 +531,7 @@ class PanitiaLombaController extends Controller {
     }
 
     public function prestasiWalasSave(): void {
-        $this->requireRole('walas');
+        $this->requireRole(['walas', 'guru_tk']);
         $unitId = Auth::unitId();
         $taId = Auth::academicYearId();
         $userId = Auth::id();
@@ -791,7 +791,7 @@ class PanitiaLombaController extends Controller {
             [$empId, $taId]
         );
 
-        $isWalas = Auth::hasRole('walas');
+        $isWalas = Auth::hasAnyRole(['walas', 'guru_tk']) && (str_contains($_SERVER['REQUEST_URI'] ?? '', '/walas/ptk'));
         $defaultType = $isWalas ? 'PTK' : 'Best Practice';
         $pageTitle = $isWalas ? 'Upload Laporan PTK (Penelitian Tindakan Kelas)' : 'Upload Dokumen Best Practice Pembelajaran';
 
@@ -857,7 +857,7 @@ class PanitiaLombaController extends Controller {
         );
 
         $this->setFlash('success', "Dokumen {$type} berhasil diunggah! Menunggu review dan persetujuan Kepala Sekolah.");
-        $redirectUrl = (Auth::hasRole('walas') && $type === 'PTK') ? (Auth::baseUrl() . '/walas/ptk') : (Auth::baseUrl() . '/guru/best-practice');
+        $redirectUrl = (Auth::hasAnyRole(['walas', 'guru_tk']) && $type === 'PTK') ? (Auth::baseUrl() . '/walas/ptk') : (Auth::baseUrl() . '/guru/best-practice');
         $this->redirect($redirectUrl);
     }
 }

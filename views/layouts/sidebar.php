@@ -733,7 +733,82 @@ if (!function_exists('isNavActive')) {
                 </a>
             </div>
 
-        <?php elseif (in_array($role, ['guru_mapel', 'guru_diniyah', 'guru_mapel_kbtk', 'guru_tk'], true)): ?>
+        <?php elseif ($role === 'guru_tk'): ?>
+            <div class="nav-section-title">GURU KB / TK (WALI KELAS)</div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/nilai/ledger" class="nav-link <?= isNavActive('/nilai/ledger', $currentPath) ?>">
+                    <i class="fa-solid fa-table"></i>
+                    <span class="nav-text">Ledger & Rapor Kelas</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/attendance/students" class="nav-link <?= isNavActive('/attendance/students', $currentPath) ?>">
+                    <i class="fa-solid fa-user-check"></i>
+                    <span class="nav-text">Absensi Siswa Bulanan</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/nilai/bulanan" class="nav-link <?= isNavActive('/nilai/bulanan', $currentPath) ?>">
+                    <i class="fa-solid fa-pen-to-square"></i>
+                    <span class="nav-text">Nilai & KKM Bulanan</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/administrasi/mapel" class="nav-link <?= isNavActive('/administrasi/mapel', $currentPath) ?>">
+                    <i class="fa-solid fa-book-bookmark"></i>
+                    <span class="nav-text">Perangkat Mengajar KB/TK (7 Item)</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/walas/ptk" class="nav-link <?= isNavActive('/walas/ptk', $currentPath) ?>">
+                    <i class="fa-solid fa-book-open-reader"></i>
+                    <span class="nav-text">Upload Laporan PTK</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/guru/best-practice" class="nav-link <?= isNavActive('/guru/best-practice', $currentPath) ?>">
+                    <i class="fa-solid fa-lightbulb"></i>
+                    <span class="nav-text">Upload Best Practice</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/walas/rekomendasi" class="nav-link <?= isNavActive('/walas/rekomendasi', $currentPath) ?>">
+                    <i class="fa-solid fa-arrows-split-up-and-left"></i>
+                    <span class="nav-text">Rekomendasi Siswa / Alumni</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/prestasi/walas" class="nav-link <?= isNavActive('/prestasi/walas', $currentPath) ?>">
+                    <i class="fa-solid fa-trophy"></i>
+                    <span class="nav-text">Prestasi Lomba Siswa</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/supervisi/riwayat" class="nav-link <?= isNavActive('/supervisi/riwayat', $currentPath) ?>">
+                    <i class="fa-solid fa-file-lines"></i>
+                    <span class="nav-text">Hasil Supervisi Saya</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/guru/prestasi" class="nav-link <?= isNavActive('/guru/prestasi', $currentPath) ?>">
+                    <i class="fa-solid fa-medal"></i>
+                    <span class="nav-text">Prestasi Guru</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/akfi/pribadi" class="nav-link <?= isNavActive('/akfi/pribadi', $currentPath) ?>">
+                    <i class="fa-solid fa-award"></i>
+                    <span class="nav-text">Rapor AKFI Saya</span>
+                </a>
+            </div>
+            <div class="nav-item">
+                <a href="<?= $baseUrl ?>/survey/guru-kepsek" class="nav-link <?= isNavActive('/survey/guru-kepsek', $currentPath) ?>">
+                    <i class="fa-solid fa-square-poll-vertical"></i>
+                    <span class="nav-text">Survei Kepala Sekolah</span>
+                </a>
+            </div>
+
+        <?php elseif (in_array($role, ['guru_mapel', 'guru_diniyah', 'guru_mapel_kbtk'], true)): ?>
             <div class="nav-section-title">GURU MATA PELAJARAN</div>
             <div class="nav-item">
                 <a href="<?= $baseUrl ?>/nilai/bulanan" class="nav-link <?= isNavActive('/nilai/bulanan', $currentPath) ?>">

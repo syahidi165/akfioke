@@ -16,7 +16,7 @@ class AlumniController extends Controller {
 
     // --- 1. REKOMENDASI STUDI LANJUT OLEH WALAS ---
     public function walasRekomendasi(): void {
-        $this->requireRole(['walas', 'kepala_sekolah', 'operator_sekolah']);
+        $this->requireRole(['walas', 'guru_tk', 'kepala_sekolah', 'operator_sekolah']);
         $unitId = Auth::unitId();
         $taId = Auth::academicYearId();
         $userId = Auth::id();
@@ -30,7 +30,7 @@ class AlumniController extends Controller {
         $myClass = $myClasses[0] ?? null;
 
         $activeRole = Auth::activeRoleName();
-        $isWalas = ($activeRole === 'walas');
+        $isWalas = in_array($activeRole, ['walas', 'guru_tk'], true);
 
         $finalClassIds = [];
         foreach ($myClasses as $mc) {
@@ -125,7 +125,7 @@ class AlumniController extends Controller {
     }
 
     public function walasRekomendasiSubmit(): void {
-        $this->requireRole(['walas', 'kepala_sekolah', 'operator_sekolah']);
+        $this->requireRole(['walas', 'guru_tk', 'kepala_sekolah', 'operator_sekolah']);
         $unitId = Auth::unitId();
 
         $studentId = (int)($_POST['student_id'] ?? 0);

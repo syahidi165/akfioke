@@ -173,14 +173,14 @@ class AbsensiController extends Controller {
         $this->redirect(Auth::baseUrl() . '/attendance/staff?month_num=' . $monthNum);
     }
 
-    // --- 3. ABSENSI SANTRI (WALI KELAS & GURU TAHFIDZ) ---
+    // --- 3. ABSENSI SANTRI (WALI KELAS, GURU KB/TK & GURU TAHFIDZ) ---
     public function studentsAttendance(): void {
-        $this->requireRole(['walas', 'waka_kesiswaan', 'kepala_sekolah', 'deputi_pendidikan', 'direktur_pendidikan', 'guru_tahfidz']);
+        $this->requireRole(['walas', 'guru_tk', 'waka_kesiswaan', 'kepala_sekolah', 'deputi_pendidikan', 'direktur_pendidikan', 'guru_tahfidz']);
         $unitId = Auth::unitId();
         $taId = Auth::academicYearId();
         $empId = (int)(Auth::employeeId() ?? 0);
         $activeRole = Auth::activeRoleName();
-        $isWalasOnly = ($activeRole === 'walas' && !Auth::hasAnyRole(['waka_kesiswaan', 'kepala_sekolah', 'deputi_pendidikan']));
+        $isWalasOnly = (in_array($activeRole, ['walas', 'guru_tk'], true) && !Auth::hasAnyRole(['waka_kesiswaan', 'kepala_sekolah', 'deputi_pendidikan']));
         $isTahfidzOnly = ($activeRole === 'guru_tahfidz');
 
         $classes = [];
@@ -335,7 +335,7 @@ class AbsensiController extends Controller {
     }
 
     public function saveStudentsAttendance(): void {
-        $this->requireRole(['walas', 'waka_kesiswaan', 'guru_tahfidz']);
+        $this->requireRole(['walas', 'guru_tk', 'waka_kesiswaan', 'guru_tahfidz']);
         $classId = (int)($_POST['class_id'] ?? 0);
         $halaqahId = (int)($_POST['halaqah_id'] ?? 0);
         $monthNum = (int)($_POST['month_num'] ?? date('n'));
@@ -345,7 +345,7 @@ class AbsensiController extends Controller {
         $userId = Auth::id();
         $activeRole = Auth::activeRoleName();
 
-        if ($activeRole === 'walas') {
+        if (in_array($activeRole, ['walas', 'guru_tk'], true)) {
             if ($classId <= 0 || !Auth::isWalasOfClass($classId, $taId)) {
                 $this->setFlash('danger', 'Akses ditolak: Anda belum ditugaskan sebagai Wali Kelas pada rombel tersebut.');
                 $this->redirect(Auth::baseUrl() . '/attendance/students');

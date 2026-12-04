@@ -885,16 +885,29 @@ class TahfidzController extends Controller {
     public static function getClassHalaqahMap(int $unitId, int $taId): array {
         self::ensureHalaqahClassColumn();
         $rows = Database::fetchAll(
-            "SELECT h.id, h.name, h.class_id, h.tutor_employee_id AS teacher_id, e.nama AS teacher_name
+            "SELECT h.id, h.name,
+                    COALESCE(
+                        h.class_id,
+                        (SELECT cs.class_id
+                         FROM tahfidz_halaqah_members hm
+                         JOIN class_students cs ON hm.student_id = cs.student_id AND cs.status = 'Aktif'
+                         WHERE hm.halaqah_id = h.id
+                         ORDER BY (cs.academic_year_id = h.academic_year_id) DESC, cs.id DESC
+                         LIMIT 1)
+                    ) AS resolved_class_id,
+                    h.tutor_employee_id AS teacher_id, e.nama AS teacher_name
              FROM tahfidz_halaqah h
              JOIN employees e ON h.tutor_employee_id = e.id AND e.is_deleted = 0 AND e.status = 'Aktif'
-             WHERE h.unit_id = ? AND h.academic_year_id = ? AND h.type = 'Siswa' AND h.class_id IS NOT NULL
+             WHERE h.unit_id = ? AND h.academic_year_id = ? AND h.type = 'Siswa'
              ORDER BY h.id ASC",
             [$unitId, $taId]
         );
         $map = [];
         foreach ($rows as $r) {
-            $cid = (int)$r['class_id'];
+            $cid = (int)($r['resolved_class_id'] ?? 0);
+            if ($cid <= 0) {
+                continue;
+            }
             $map[$cid][] = [
                 'id'           => (int)$r['id'],
                 'name'         => $r['name'],

@@ -5143,7 +5143,7 @@ class MasterController extends Controller {
                    )",
                 [$employeeId, $unitId, $unitId]
             );
-            $sub = Database::fetch("SELECT id, name FROM subjects WHERE id = ? AND unit_id = ?", [$subjectId, $unitId]);
+            $sub = Database::fetch("SELECT id, name, code, type FROM subjects WHERE id = ? AND unit_id = ?", [$subjectId, $unitId]);
             $cls = Database::fetch("SELECT id, name FROM classes WHERE id = ? AND unit_id = ?", [$classId, $unitId]);
 
             if (!$emp || !$sub || !$cls) {
@@ -5152,31 +5152,36 @@ class MasterController extends Controller {
                 return;
             }
 
-            $existing = Database::fetch(
-                "SELECT id FROM teacher_subjects WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
-                [$subjectId, $classId, $taId]
-            );
-
-            if ($existing) {
-                Database::execute("UPDATE teacher_subjects SET employee_id = ? WHERE id = ?", [$employeeId, $existing['id']]);
-                AuditLog::log('ASSIGN_TEACHER_SUBJECT', 'teacher_subjects', $existing['id'], null, [
-                    'employee' => $emp['nama'],
-                    'subject'  => $sub['name'],
-                    'class'    => $cls['name']
-                ]);
+            $syncedRows = $this->syncTahtaAssignmentForClass($unitId, $taId, $sub, $classId);
+            if ($syncedRows !== null) {
+                $this->setFlash('success', "Berhasil menugaskan & menyinkronkan otomatis " . count($syncedRows) . " guru Halaqah ke mapel {$sub['name']} di kelas {$cls['name']}.");
             } else {
-                Database::execute(
-                    "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id) VALUES (?, ?, ?, ?)",
-                    [$employeeId, $subjectId, $classId, $taId]
+                $existing = Database::fetch(
+                    "SELECT id FROM teacher_subjects WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
+                    [$subjectId, $classId, $taId]
                 );
-                AuditLog::log('ASSIGN_TEACHER_SUBJECT', 'teacher_subjects', Database::lastInsertId(), null, [
-                    'employee' => $emp['nama'],
-                    'subject'  => $sub['name'],
-                    'class'    => $cls['name']
-                ]);
-            }
 
-            $this->setFlash('success', "Berhasil menugaskan {$emp['nama']} mengampu mapel {$sub['name']} di kelas {$cls['name']}.");
+                if ($existing) {
+                    Database::execute("UPDATE teacher_subjects SET employee_id = ? WHERE id = ?", [$employeeId, $existing['id']]);
+                    AuditLog::log('ASSIGN_TEACHER_SUBJECT', 'teacher_subjects', $existing['id'], null, [
+                        'employee' => $emp['nama'],
+                        'subject'  => $sub['name'],
+                        'class'    => $cls['name']
+                    ]);
+                } else {
+                    Database::execute(
+                        "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id) VALUES (?, ?, ?, ?)",
+                        [$employeeId, $subjectId, $classId, $taId]
+                    );
+                    AuditLog::log('ASSIGN_TEACHER_SUBJECT', 'teacher_subjects', Database::lastInsertId(), null, [
+                        'employee' => $emp['nama'],
+                        'subject'  => $sub['name'],
+                        'class'    => $cls['name']
+                    ]);
+                }
+
+                $this->setFlash('success', "Berhasil menugaskan {$emp['nama']} mengampu mapel {$sub['name']} di kelas {$cls['name']}.");
+            }
         } else {
             $this->setFlash('danger', 'Mohon lengkapi semua isian penugasan guru, mapel, dan kelas.');
         }
@@ -5256,6 +5261,76 @@ class MasterController extends Controller {
         }
     }
 
+    /**
+     * Sinkronkan seluruh guru Halaqah Koordinator Tahfidz ke teacher_subjects bila mapel adalah TAHTA/Tahfidz/Tahsin dan kelas memiliki halaqah.
+     */
+    private function syncTahtaAssignmentForClass(int $unitId, int $taId, array $sub, int $classId, ?string $kpiOverride = null): ?array {
+        if (!TahfidzController::isTahtaOrTahfidzSubject($sub)) {
+            return null;
+        }
+        $hMap = TahfidzController::getClassHalaqahMap($unitId, $taId);
+        $halaqahs = $hMap[$classId] ?? [];
+        if (empty($halaqahs)) {
+            return null;
+        }
+        $halaqahTeachersForClass = array_values(array_unique(array_column($halaqahs, 'teacher_id')));
+        if (empty($halaqahTeachersForClass)) {
+            return null;
+        }
+
+        $subjectId = (int)$sub['id'];
+        $existingRows = Database::fetchAll(
+            "SELECT id, employee_id, deputi_kpi_category
+             FROM teacher_subjects
+             WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
+            [$subjectId, $classId, $taId]
+        );
+        if ($kpiOverride === null) {
+            foreach ($existingRows as $er) {
+                if (!empty($er['deputi_kpi_category'])) {
+                    $kpiOverride = $er['deputi_kpi_category'];
+                    break;
+                }
+            }
+        }
+        $existingEmpIds = [];
+        foreach ($existingRows as $er) {
+            $existingEmpIds[] = (int)$er['employee_id'];
+            if (!in_array((int)$er['employee_id'], $halaqahTeachersForClass, true)) {
+                Database::execute("DELETE FROM teacher_subjects WHERE id = ?", [(int)$er['id']]);
+            }
+        }
+
+        $syncedIds = [];
+        foreach ($halaqahTeachersForClass as $hEmpId) {
+            if (!in_array($hEmpId, $existingEmpIds, true)) {
+                Database::execute(
+                    "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id, deputi_kpi_category)
+                     VALUES (?, ?, ?, ?, ?)",
+                    [$hEmpId, $subjectId, $classId, $taId, $kpiOverride]
+                );
+                $syncedIds[] = (int)Database::lastInsertId();
+            } else {
+                foreach ($existingRows as $er) {
+                    if ((int)$er['employee_id'] === $hEmpId) {
+                        if ($kpiOverride !== null) {
+                            Database::execute("UPDATE teacher_subjects SET deputi_kpi_category = ? WHERE id = ?", [$kpiOverride, (int)$er['id']]);
+                        }
+                        $syncedIds[] = (int)$er['id'];
+                        break;
+                    }
+                }
+            }
+        }
+
+        $syncedRows = [];
+        foreach ($syncedIds as $sidRow) {
+            $r = $this->fetchTeacherSubjectRow($sidRow);
+            if ($r) $syncedRows[] = $r;
+        }
+        return $syncedRows;
+    }
+
     public function apiAssignTeacherSubject(): void {
         $this->requireRole(['operator_sekolah', 'operator_yayasan']);
         self::ensureUserRolesUnitColumn();
@@ -5287,58 +5362,9 @@ class MasterController extends Controller {
         }
 
         // Jika mapel TAHTA/Tahfidz dan kelas sudah memiliki guru Halaqah dari Koordinator Tahfidz, tarik seluruh guru halaqah otomatis
-        $halaqahTeachersForClass = [];
-        if (TahfidzController::isTahtaOrTahfidzSubject($sub)) {
-            $hMap = TahfidzController::getClassHalaqahMap((int)$unitId, (int)$taId);
-            if (!empty($hMap[$classId])) {
-                $halaqahTeachersForClass = array_values(array_unique(array_column($hMap[$classId], 'teacher_id')));
-            }
-        }
-
-        if (!empty($halaqahTeachersForClass)) {
-            $existingRows = Database::fetchAll(
-                "SELECT id, employee_id, deputi_kpi_category
-                 FROM teacher_subjects
-                 WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
-                [$subjectId, $classId, $taId]
-            );
-            $kpiOverride = null;
-            $existingEmpIds = [];
-            foreach ($existingRows as $er) {
-                $existingEmpIds[] = (int)$er['employee_id'];
-                if ($kpiOverride === null && !empty($er['deputi_kpi_category'])) {
-                    $kpiOverride = $er['deputi_kpi_category'];
-                }
-            }
-            foreach ($existingRows as $er) {
-                if (!in_array((int)$er['employee_id'], $halaqahTeachersForClass, true)) {
-                    Database::execute("DELETE FROM teacher_subjects WHERE id = ?", [(int)$er['id']]);
-                }
-            }
-            $syncedIds = [];
-            foreach ($halaqahTeachersForClass as $hEmpId) {
-                if (!in_array($hEmpId, $existingEmpIds, true)) {
-                    Database::execute(
-                        "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id, deputi_kpi_category)
-                         VALUES (?, ?, ?, ?, ?)",
-                        [$hEmpId, $subjectId, $classId, $taId, $kpiOverride]
-                    );
-                    $syncedIds[] = (int)Database::lastInsertId();
-                } else {
-                    foreach ($existingRows as $er) {
-                        if ((int)$er['employee_id'] === $hEmpId) {
-                            $syncedIds[] = (int)$er['id'];
-                            break;
-                        }
-                    }
-                }
-            }
-            $syncedRows = [];
-            foreach ($syncedIds as $sidRow) {
-                $r = $this->fetchTeacherSubjectRow($sidRow);
-                if ($r) $syncedRows[] = $r;
-            }
-            AuditLog::log('ASSIGN_TEACHER_SUBJECT_HALAQAH_SYNC', 'teacher_subjects', $syncedIds[0] ?? 0, null, [
+        $syncedRows = $this->syncTahtaAssignmentForClass((int)$unitId, (int)$taId, $sub, $classId);
+        if ($syncedRows !== null) {
+            AuditLog::log('ASSIGN_TEACHER_SUBJECT_HALAQAH_SYNC', 'teacher_subjects', $syncedRows[0]['id'] ?? 0, null, [
                 'subject' => $sub['name'],
                 'class'   => $cls['name'],
                 'teachers_count' => count($syncedRows)
@@ -5348,7 +5374,7 @@ class MasterController extends Controller {
                 'ok'                       => true,
                 'assignment'               => $syncedRows[0] ?? null,
                 'synced_halaqah_teachers'  => $syncedRows,
-                'replaced'                 => !empty($existingRows),
+                'replaced'                 => false,
                 'previous'                 => null,
                 'schedule_count'           => $schedCount
             ]);
@@ -5550,9 +5576,24 @@ class MasterController extends Controller {
                    )",
                 [$p['employee_id'], $unitId, $unitId]
             );
-            $sub = Database::fetch("SELECT id, name FROM subjects WHERE id = ? AND unit_id = ?", [$p['subject_id'], $unitId]);
+            $sub = Database::fetch("SELECT id, name, code, type FROM subjects WHERE id = ? AND unit_id = ?", [$p['subject_id'], $unitId]);
             $cls = Database::fetch("SELECT id, name FROM classes WHERE id = ? AND unit_id = ? AND academic_year_id = ?", [$p['class_id'], $unitId, $taId]);
             if (!$emp || !$sub || !$cls) {
+                continue;
+            }
+
+            $ovKpiParam = array_key_exists('override_kpi_category', $p) ? $p['override_kpi_category'] : null;
+            $syncedRows = $this->syncTahtaAssignmentForClass((int)$unitId, (int)$taId, $sub, (int)$p['class_id'], $ovKpiParam);
+            if ($syncedRows !== null) {
+                foreach ($syncedRows as $srRow) {
+                    $savedRows[] = $srRow;
+                }
+                AuditLog::log('ASSIGN_TEACHER_SUBJECT_HALAQAH_SYNC', 'teacher_subjects', $syncedRows[0]['id'] ?? 0, null, [
+                    'subject'        => $sub['name'],
+                    'class'          => $cls['name'],
+                    'teachers_count' => count($syncedRows),
+                    'bulk'           => $mode
+                ]);
                 continue;
             }
 
