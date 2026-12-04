@@ -538,14 +538,6 @@ foreach ($assignments as $asg) {
             <i class="fa-solid fa-wand-magic-sparkles" style="color: #0d9488;"></i>
             Tarik <strong>Guru</strong> atau <strong>Mapel</strong> dari panel kiri ke kartu kelas di kanan, atau klik guru untuk memakai <strong>Mode Kuas</strong>. Perubahan tersimpan otomatis.
         </div>
-        <div class="pos-view-switch">
-            <button type="button" id="btnModeBoard" class="active" onclick="setAssignViewMode('board')">
-                <i class="fa-solid fa-table-columns"></i> Papan Drag &amp; Drop
-            </button>
-            <button type="button" id="btnModeTable" onclick="setAssignViewMode('table')">
-                <i class="fa-solid fa-table-list"></i> Tabel Klasik
-            </button>
-        </div>
     </div>
 
     <!-- Banner Mode Kuas / Stempel -->
@@ -630,8 +622,8 @@ foreach ($assignments as $asg) {
     </div>
     <?php endif; ?>
 
-    <!-- TABEL KLASIK PENUGASAN GURU -->
-    <div id="assignTableView" style="<?= $canEdit ? 'display: none;' : '' ?>">
+    <!-- TABEL KLASIK PENUGASAN GURU (Dinonaktifkan, digantikan Papan Visual + Modal Plot Manual) -->
+    <div id="assignTableView" style="display: none !important;">
         <div class="card">
             <div class="card-header" style="border-bottom: 1px solid var(--border-color, #e2e8f0); padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
                 <div>
@@ -965,20 +957,9 @@ foreach ($assignments as $asg) {
                         <option value="National Kurikulum">National Kurikulum (Khusus TK)</option>
                     </select>
                 </div>
-                <div class="form-group" style="margin-bottom: 14px;">
-                    <label class="form-label" style="font-weight: 600;">Kategori Standar Mutu (KPI Deputi)</label>
-                    <select name="deputi_kpi_category" id="sub_deputi_kpi_category" class="form-control">
-                        <option value="">-- Tanpa Kategori Standar Mutu --</option>
-                        <?php if (!empty($kpiStandards)): ?>
-                            <?php foreach ($kpiStandards as $kpi): ?>
-                                <option value="<?= SecurityHelper::escape($kpi['kpi_category']) ?>">
-                                    <?= SecurityHelper::escape($kpi['kpi_category']) ?> (KKM: <?= (int)$kpi['kkm_score'] ?> &bull; Syarat Kelulusan: <?= (int)$kpi['target_achievement_pct'] ?>%)
-                                </option>
-                            <?php endforeach; ?>
-                        <?php else: ?>
-                            <option value="" disabled style="color: #94a3b8; font-style: italic;">(Belum ada Standar KPI yang diinput Deputi)</option>
-                        <?php endif; ?>
-                    </select>
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; font-size:0.78rem; color:#64748b;">
+                    <i class="fa-solid fa-circle-info" style="color:#0d9488; margin-right:4px;"></i>
+                    Standar KPI Deputi dapat diatur per kelas pada <strong>Papan Pos Mapel</strong> atau melalui tab <strong>Master Mapel &amp; KPI Deputi</strong>.
                 </div>
             </div>
             <div class="modal-footer">
@@ -2439,7 +2420,8 @@ function openSubjectModal() {
     document.getElementById('sub_code').value = '';
     document.getElementById('sub_name').value = '';
     document.getElementById('sub_type').value = 'Umum';
-    document.getElementById('sub_deputi_kpi_category').value = '';
+    const kpiEl = document.getElementById('sub_deputi_kpi_category');
+    if (kpiEl) kpiEl.value = '';
     document.getElementById('subjectModal').classList.add('active');
 }
 function editSubject(s) {
@@ -2448,7 +2430,8 @@ function editSubject(s) {
     document.getElementById('sub_code').value = s.code;
     document.getElementById('sub_name').value = s.name;
     document.getElementById('sub_type').value = s.type;
-    document.getElementById('sub_deputi_kpi_category').value = s.deputi_kpi_category || '';
+    const kpiEl = document.getElementById('sub_deputi_kpi_category');
+    if (kpiEl) kpiEl.value = s.deputi_kpi_category || '';
     document.getElementById('subjectModal').classList.add('active');
 }
 function closeSubjectModal() {

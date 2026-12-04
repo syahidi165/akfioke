@@ -4322,13 +4322,19 @@ class MasterController extends Controller {
             [$studentId, $selectedTaId]
         );
 
-        // Jika sudut masih < 3 (misal unit KB/TK yang hanya memiliki Tahfidz & Tahsin), tambahkan sudut Kehadiran agar tetap berbentuk Radar Polygon
+        // Jika sudut masih < 3 (misal unit KB/TK yang hanya memiliki Tahfidz & Tahsin), tambahkan sudut Kehadiran & Ketuntasan KKM agar selalu berbentuk Radar Polygon
         if (count($radarLabels) > 0 && count($radarLabels) < 3) {
             $attPct = round((float)($attSummary['avg_pct'] ?? 0), 1);
             $radarLabels[] = 'Kehadiran (%)';
             $radarScores[] = $attPct;
             $radarKkms[] = 90.0;
             $radarHasScore[] = ($attPct > 0);
+        }
+        if (count($radarLabels) > 0 && count($radarLabels) < 3) {
+            $radarLabels[] = 'Ketuntasan KKM (%)';
+            $radarScores[] = (float)$kkmPassRate;
+            $radarKkms[] = 80.0;
+            $radarHasScore[] = ($subjectCount > 0);
         }
 
         $tahfidzSummary = Database::fetch(
@@ -5008,7 +5014,8 @@ class MasterController extends Controller {
         $code = trim($_POST['code'] ?? '');
         $name = trim($_POST['name'] ?? '');
         $type = $_POST['type'] ?? 'Umum';
-        $deputiKpiCategory = !empty($_POST['deputi_kpi_category']) ? trim($_POST['deputi_kpi_category']) : null;
+        $hasKpiField = array_key_exists('deputi_kpi_category', $_POST);
+        $deputiKpiCategory = ($hasKpiField && !empty($_POST['deputi_kpi_category'])) ? trim($_POST['deputi_kpi_category']) : null;
         $unitId = Auth::hasRole('operator_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());
 
         if ($id > 0) {
@@ -5020,7 +5027,11 @@ class MasterController extends Controller {
                     return;
                 }
             }
-            Database::execute("UPDATE subjects SET code = ?, name = ?, type = ?, deputi_kpi_category = ?, updated_at = NOW() WHERE id = ?", [$code, $name, $type, $deputiKpiCategory, $id]);
+            if ($hasKpiField) {
+                Database::execute("UPDATE subjects SET code = ?, name = ?, type = ?, deputi_kpi_category = ?, updated_at = NOW() WHERE id = ?", [$code, $name, $type, $deputiKpiCategory, $id]);
+            } else {
+                Database::execute("UPDATE subjects SET code = ?, name = ?, type = ?, updated_at = NOW() WHERE id = ?", [$code, $name, $type, $id]);
+            }
             AuditLog::log('UPDATE_SUBJECT', 'subjects', $id);
             if (!empty($deputiKpiCategory)) {
                 try {
