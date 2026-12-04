@@ -144,6 +144,7 @@ Router::get('/subjects', [MasterController::class, 'subjects']);
 Router::post('/subjects/save', [MasterController::class, 'saveSubject']);
 Router::post('/subjects/save-bulk', [MasterController::class, 'saveSubjectsBulk']);
 Router::post('/subjects/delete', [MasterController::class, 'deleteSubject']);
+Router::post('/subjects/delete-bulk', [MasterController::class, 'deleteSubjectsBulk']);
 Router::post('/subjects/assign-teacher', [MasterController::class, 'assignTeacherSubject']);
 Router::post('/subjects/unassign-teacher', [MasterController::class, 'unassignTeacherSubject']);
 Router::post('/subjects/api/assign', [MasterController::class, 'apiAssignTeacherSubject']);

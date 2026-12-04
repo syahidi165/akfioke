@@ -4960,6 +4960,79 @@ class MasterController extends Controller {
         $this->redirect(Auth::baseUrl() . '/subjects');
     }
 
+    public function deleteSubjectsBulk(): void {
+        $this->requireRole(['operator_sekolah', 'operator_yayasan']);
+        $unitId = Auth::hasRole('operator_sekolah') ? (int)Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());
+        $subjectIds = $_POST['subject_ids'] ?? [];
+        if (!is_array($subjectIds)) {
+            $subjectIds = [$subjectIds];
+        }
+        $subjectIds = array_values(array_unique(array_filter(array_map('intval', $subjectIds))));
+
+        if (empty($subjectIds)) {
+            $this->setFlash('danger', 'Pilih minimal 1 mata pelajaran untuk dihapus.');
+            $this->redirect(Auth::baseUrl() . '/subjects');
+            return;
+        }
+
+        $deletedCount = 0;
+        $skippedHasGrades = [];
+        $skippedFk = [];
+
+        foreach ($subjectIds as $sid) {
+            $sub = Database::fetch("SELECT * FROM subjects WHERE id = ?", [$sid]);
+            if (!$sub) {
+                continue;
+            }
+            if (Auth::hasRole('operator_sekolah') && (int)$sub['unit_id'] !== $unitId) {
+                continue;
+            }
+
+            $gradeRow = Database::fetch("SELECT COUNT(*) as cnt FROM student_grades WHERE subject_id = ?", [$sid]);
+            if ((int)($gradeRow['cnt'] ?? 0) > 0) {
+                $skippedHasGrades[] = $sub['name'];
+                continue;
+            }
+
+            try {
+                try {
+                    $supRow = Database::fetch("SELECT COUNT(*) as cnt FROM supervisi_sessions WHERE subject_id = ?", [$sid]);
+                    if ((int)($supRow['cnt'] ?? 0) > 0) {
+                        Database::execute("UPDATE supervisi_sessions SET subject_id = NULL WHERE subject_id = ?", [$sid]);
+                    }
+                } catch (\Throwable $eSup) {
+                    // Abaikan
+                }
+
+                Database::execute("DELETE FROM subjects WHERE id = ?", [$sid]);
+                AuditLog::log('DELETE_SUBJECT', 'subjects', $sid, $sub, ['bulk' => true]);
+                $deletedCount++;
+            } catch (\Throwable $e) {
+                $skippedFk[] = $sub['name'];
+            }
+        }
+
+        $notes = [];
+        if (!empty($skippedHasGrades)) {
+            $notes[] = count($skippedHasGrades) . ' mapel dilewati karena sudah memiliki nilai siswa (' . implode(', ', array_slice($skippedHasGrades, 0, 5)) . (count($skippedHasGrades) > 5 ? ', ...' : '') . ')';
+        }
+        if (!empty($skippedFk)) {
+            $notes[] = count($skippedFk) . ' mapel dilewati karena masih terhubung dengan data akademik aktif';
+        }
+
+        if ($deletedCount > 0) {
+            $msg = "{$deletedCount} mata pelajaran berhasil dihapus.";
+            if (!empty($notes)) {
+                $msg .= ' ' . implode('; ', $notes) . '.';
+            }
+            $this->setFlash('success', $msg);
+        } else {
+            $this->setFlash('warning', !empty($notes) ? implode('; ', $notes) . '.' : 'Tidak ada mata pelajaran yang dihapus.');
+        }
+
+        $this->redirect(Auth::baseUrl() . '/subjects');
+    }
+
     public function assignTeacherSubject(): void {
         $this->requireRole(['operator_sekolah', 'operator_yayasan']);
         $unitId = Auth::hasRole('operator_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());

@@ -793,9 +793,17 @@ foreach ($assignments as $asg) {
                     </div>
                 </div>
                 <?php if ($canEdit): ?>
-                    <button type="button" class="btn btn-primary btn-sm" onclick="openSubjectModal()">
-                        <i class="fa-solid fa-plus"></i> Tambah Mapel Baru
-                    </button>
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                        <div id="bulkDeleteSubjectsBar" style="display: none; align-items: center; gap: 8px; background: #fef2f2; border: 1px solid #fecaca; padding: 4px 10px; border-radius: 8px;">
+                            <span style="font-size: 0.8rem; font-weight: 700; color: #b91c1c;"><span id="bulkDeleteSubjectsCount">0</span> dipilih</span>
+                            <button type="button" class="btn btn-danger btn-sm" onclick="confirmBulkDeleteSubjects()">
+                                <i class="fa-solid fa-trash-can"></i> Hapus Terpilih
+                            </button>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-sm" onclick="openSubjectModal()">
+                            <i class="fa-solid fa-plus"></i> Tambah Mapel Baru
+                        </button>
+                    </div>
                 <?php endif; ?>
             </div>
             <div class="card-body" style="padding: 0;">
@@ -803,17 +811,22 @@ foreach ($assignments as $asg) {
                     <table class="table">
                         <thead>
                             <tr>
+                                <?php if ($canEdit): ?>
+                                    <th style="width: 38px; text-align: center;">
+                                        <input type="checkbox" id="checkAllSubjects" onchange="toggleAllSubjectChecks(this)" title="Pilih Semua">
+                                    </th>
+                                <?php endif; ?>
                                 <th style="width: 120px;">Kode Mapel</th>
                                 <th>Nama Mata Pelajaran</th>
                                 <th>Kategori / Jenis</th>
                                 <th style="text-align: center;">Kelas Diampu</th>
-                                <th style="width: 100px; text-align: center;">Aksi</th>
+                                <th style="width: 110px; text-align: center;">Aksi</th>
                             </tr>
                         </thead>
                         <tbody id="tableMasterBody">
                             <?php if (empty($subjects)): ?>
                                 <tr>
-                                    <td colspan="5" style="text-align: center; padding: 36px; color: var(--text-muted, #64748b);">
+                                    <td colspan="<?= $canEdit ? 6 : 5 ?>" style="text-align: center; padding: 36px; color: var(--text-muted, #64748b);">
                                         Belum ada mata pelajaran yang didaftarkan pada unit ini.
                                     </td>
                                 </tr>
@@ -829,6 +842,11 @@ foreach ($assignments as $asg) {
                                     $usage = $subjectUsageCount[$sub['id']] ?? 0;
                                 ?>
                                     <tr>
+                                        <?php if ($canEdit): ?>
+                                            <td style="text-align: center;">
+                                                <input type="checkbox" class="subject-bulk-check" value="<?= (int)$sub['id'] ?>" onchange="updateBulkDeleteSubjectsBar()" style="accent-color: #ef4444;">
+                                            </td>
+                                        <?php endif; ?>
                                         <td><code><?= SecurityHelper::escape($sub['code']) ?></code></td>
                                         <td><strong style="color: var(--text-main, #0f172a);"><?= SecurityHelper::escape($sub['name']) ?></strong></td>
                                         <td>
@@ -1050,6 +1068,10 @@ foreach ($assignments as $asg) {
 <form id="deleteSubjectForm" method="POST" action="<?= $baseUrl ?>/subjects/delete" style="display: none;">
     <?= CSRF::field() ?>
     <input type="hidden" name="id" id="del_sub_id" value="0">
+</form>
+<form id="bulkDeleteSubjectsForm" method="POST" action="<?= $baseUrl ?>/subjects/delete-bulk" style="display: none;">
+    <?= CSRF::field() ?>
+    <div id="bulkDeleteSubjectsInputs"></div>
 </form>
 
 <!-- Modal Tambah Banyak Mapel Sekaligus -->
@@ -1449,7 +1471,11 @@ function renderClassicMasterTable() {
                 <button type="button" class="btn btn-outline btn-sm" style="color:#ef4444; border-color:rgba(239,68,68,0.35);" title="Hapus Mapel" onclick='confirmDeleteSubject(${Number(sub.id)}, ${JSON.stringify(sub.name)}, ${JSON.stringify(sub.code)})'><i class="fa-solid fa-trash-can"></i></button>
                </div>`
             : '-';
+        const checkCell = POS_DATA.canEdit
+            ? `<td style="text-align:center;"><input type="checkbox" class="subject-bulk-check" value="${Number(sub.id)}" onchange="updateBulkDeleteSubjectsBar()" style="accent-color:#ef4444;"></td>`
+            : '';
         return `<tr>
+            ${checkCell}
             <td><code>${esc(sub.code)}</code></td>
             <td><strong>${esc(sub.name)}</strong></td>
             <td><span class="badge ${typeBadgeClass(sub.type)}">${esc(sub.type)}</span> ${kpiBadge}</td>
@@ -2333,6 +2359,32 @@ function confirmDeleteSubject(id, name, code) {
     const idInput = document.getElementById('del_sub_id');
     if (form && idInput) {
         idInput.value = String(id);
+        form.submit();
+    }
+}
+function toggleAllSubjectChecks(masterCb) {
+    document.querySelectorAll('.subject-bulk-check').forEach(cb => {
+        cb.checked = !!masterCb.checked;
+    });
+    updateBulkDeleteSubjectsBar();
+}
+function updateBulkDeleteSubjectsBar() {
+    const checked = document.querySelectorAll('.subject-bulk-check:checked');
+    const bar = document.getElementById('bulkDeleteSubjectsBar');
+    const cnt = document.getElementById('bulkDeleteSubjectsCount');
+    if (cnt) cnt.textContent = checked.length;
+    if (bar) bar.style.display = checked.length > 0 ? 'inline-flex' : 'none';
+}
+function confirmBulkDeleteSubjects() {
+    const checked = Array.from(document.querySelectorAll('.subject-bulk-check:checked'));
+    if (!checked.length) return;
+    if (!confirm(`Hapus ${checked.length} mata pelajaran yang dipilih?\n\nCatatan: Mapel yang sudah memiliki data nilai siswa akan otomatis dilewati dan tetap aman.`)) {
+        return;
+    }
+    const form = document.getElementById('bulkDeleteSubjectsForm');
+    const box = document.getElementById('bulkDeleteSubjectsInputs');
+    if (form && box) {
+        box.innerHTML = checked.map(cb => `<input type="hidden" name="subject_ids[]" value="${Number(cb.value)}">`).join('');
         form.submit();
     }
 }
