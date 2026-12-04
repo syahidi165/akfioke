@@ -1144,10 +1144,10 @@ foreach ($assignments as $asg) {
                     <div style="font-size: 0.84rem; font-weight: 600; color: #0f172a; margin-bottom: 6px;">Tempel Daftar Nama Mapel (1 mapel per baris):</div>
                     <textarea id="bulkPasteTextarea" class="form-control" rows="6" placeholder="Matematika&#10;Bahasa Indonesia&#10;Bahasa Inggris&#10;IPA&#10;Pendidikan Agama Islam"></textarea>
                     <div style="display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap;">
-                        <select id="bulkPasteDefaultType" class="form-control" style="width: 180px;">
+                        <select id="bulkPasteDefaultType" class="form-control" style="width: 210px;">
                             <option value="Umum">Jenis: Umum</option>
                             <option value="Diniyah">Jenis: Diniyah</option>
-                            <option value="Tahfidz">Jenis: Tahfidz</option>
+                            <option value="Tahfidz">Jenis: Tahfidz / TAHTA</option>
                             <option value="Tahsin">Jenis: Tahsin</option>
                             <option value="Baca Latin">Jenis: Baca Latin</option>
                             <option value="National Kurikulum">Jenis: National Kurikulum</option>
@@ -1162,17 +1162,16 @@ foreach ($assignments as $asg) {
                 <div id="bulkGridPane">
                     <div style="font-size: 0.8rem; color: #64748b; margin-bottom: 8px;">
                         <i class="fa-solid fa-circle-info" style="color: #0d9488;"></i>
-                        <strong>Kode Mapel</strong> boleh dikosongkan (otomatis dibuat dari kode unit + inisial nama). <strong>Standar KPI Deputi</strong> juga opsional — bisa dipilih langsung sekarang atau diatur belakangan di Papan Standar KPI.
+                        <strong>Kode Mapel</strong> boleh dikosongkan (otomatis dibuat dari kode unit + inisial nama). Pengaturan <strong>Standar KPI Deputi</strong> dilakukan melalui <strong>Papan Kanban KPI</strong> atau <strong>Papan Pos Mapel</strong>.
                     </div>
                     <div style="overflow-x: auto;">
                         <table class="table" style="margin: 0;">
                             <thead>
                                 <tr>
                                     <th style="width: 36px; text-align: center;">No</th>
-                                    <th style="width: 140px;">Kode (Opsional)</th>
+                                    <th style="width: 150px;">Kode (Opsional)</th>
                                     <th>Nama Mata Pelajaran <span style="color: #ef4444;">*</span></th>
-                                    <th style="width: 160px;">Jenis Mapel</th>
-                                    <th style="width: 210px;">Standar KPI (Opsional)</th>
+                                    <th style="width: 200px;">Jenis Mapel</th>
                                     <th style="width: 46px;"></th>
                                 </tr>
                             </thead>
@@ -2222,13 +2221,38 @@ function renderKpiBoard() {
 
     wrap.innerHTML = columns.map(col => {
         const items = filteredSubjects.filter(s => {
-            if (col.key === '') return !s.deputi_kpi_category;
-            if (col.key === '__ORPHAN__') return s.deputi_kpi_category && !stdNames.has(s.deputi_kpi_category);
-            return s.deputi_kpi_category === col.key;
+            const sTxt = ((s.name || '') + ' ' + (s.code || '')).toUpperCase();
+            const isTahtaSub = sTxt.includes('TAHTA') || (sTxt.includes('TAHFIDZ') && sTxt.includes('TAHSIN'));
+            if (col.key === '') {
+                return isTahtaSub ? (!s.deputi_kpi_category && !s.deputi_kpi_tahsin_category) : !s.deputi_kpi_category;
+            }
+            if (col.key === '__ORPHAN__') {
+                return (s.deputi_kpi_category && !stdNames.has(s.deputi_kpi_category))
+                    || (isTahtaSub && s.deputi_kpi_tahsin_category && !stdNames.has(s.deputi_kpi_tahsin_category));
+            }
+            return s.deputi_kpi_category === col.key || (isTahtaSub && s.deputi_kpi_tahsin_category === col.key);
         });
 
         const cardsHtml = items.map(s => {
             const u = usage[s.id] || 0;
+            const sTxt = ((s.name || '') + ' ' + (s.code || '')).toUpperCase();
+            const isTahtaSub = sTxt.includes('TAHTA') || (sTxt.includes('TAHFIDZ') && sTxt.includes('TAHSIN'));
+            const kpiControlsHtml = isTahtaSub
+                ? `<div style="margin-top:7px; display:flex; flex-direction:column; gap:4px;">
+                        <select class="form-control" style="padding:3px 6px; font-size:0.73rem; height:auto; border-color:#4f46e5;" onchange="updateSubjectKpi(${Number(s.id)}, this.value, 'default')" title="KPI Tahfidz Default">
+                            <option value="" ${!(s.deputi_kpi_category || '') ? 'selected' : ''}>Tahfidz: -- Tanpa KPI --</option>
+                            ${POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}" ${(s.deputi_kpi_category || '') === k.kpi_category ? 'selected' : ''}>Tahfidz: ${esc(k.kpi_category)}</option>`).join('')}
+                        </select>
+                        <select class="form-control" style="padding:3px 6px; font-size:0.73rem; height:auto; border-color:#0d9488;" onchange="updateSubjectKpi(${Number(s.id)}, this.value, 'tahsin')" title="KPI Tahsin Default">
+                            <option value="" ${!(s.deputi_kpi_tahsin_category || '') ? 'selected' : ''}>Tahsin: -- Tanpa KPI --</option>
+                            ${POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}" ${(s.deputi_kpi_tahsin_category || '') === k.kpi_category ? 'selected' : ''}>Tahsin: ${esc(k.kpi_category)}</option>`).join('')}
+                        </select>
+                   </div>`
+                : `<div style="margin-top:7px;">
+                        <select class="form-control" style="padding:3px 6px; font-size:0.75rem; height:auto;" onchange="updateSubjectKpi(${Number(s.id)}, this.value, 'default')">
+                            ${kpiSelectOpts.replace(`value="${esc(s.deputi_kpi_category || '')}"`, `value="${esc(s.deputi_kpi_category || '')}" selected`)}
+                        </select>
+                   </div>`;
             return `<div class="kpi-subject-card"
                 draggable="true"
                 ondragstart="onDragStartKpiSubject(event, ${Number(s.id)})"
@@ -2245,11 +2269,7 @@ function renderKpiBoard() {
                     <span class="badge ${typeBadgeClass(s.type)}" style="font-size:10px;">${esc(s.type)}</span>
                     <span>${u} Kelas</span>
                 </div>
-                <div style="margin-top:7px;">
-                    <select class="form-control" style="padding:3px 6px; font-size:0.75rem; height:auto;" onchange="updateSubjectKpi(${Number(s.id)}, this.value)">
-                        ${kpiSelectOpts.replace(`value="${esc(s.deputi_kpi_category || '')}"`, `value="${esc(s.deputi_kpi_category || '')}" selected`)}
-                    </select>
-                </div>
+                ${kpiControlsHtml}
             </div>`;
         }).join('');
 
@@ -2296,32 +2316,40 @@ async function onDropSubjectToKpi(e, kpiCategory, el) {
     await updateSubjectKpi(dragPayload.id, kpiCategory);
 }
 
-async function updateSubjectKpi(subjectId, newKpiCategory, isUndo = false) {
+async function updateSubjectKpi(subjectId, newKpiCategory, kpiSlot = 'default', isUndo = false) {
     const sub = POS_DATA.subjects.find(s => Number(s.id) === Number(subjectId));
     if (!sub) return;
+    const slot = kpiSlot || 'default';
     const normalizedNew = newKpiCategory || null;
-    if ((sub.deputi_kpi_category || null) === normalizedNew) return;
+    const curVal = (slot === 'tahsin') ? (sub.deputi_kpi_tahsin_category || null) : (sub.deputi_kpi_category || null);
+    if (curVal === normalizedNew) return;
 
     try {
         const res = await postApi('/subjects/api/update-kpi', {
             subject_id: subjectId,
-            deputi_kpi_category: newKpiCategory || ''
+            deputi_kpi_category: newKpiCategory || '',
+            kpi_slot: slot
         });
         sub.deputi_kpi_category = res.deputi_kpi_category;
-        POS_DATA.assignments.forEach(a => {
-            if (Number(a.subject_id) === Number(subjectId)) {
-                a.default_kpi_category = res.deputi_kpi_category;
-            }
-        });
+        sub.deputi_kpi_tahsin_category = res.deputi_kpi_tahsin_category;
+        if (slot !== 'tahsin') {
+            POS_DATA.assignments.forEach(a => {
+                if (Number(a.subject_id) === Number(subjectId)) {
+                    a.default_kpi_category = res.deputi_kpi_category;
+                }
+            });
+        }
         renderKpiBoard();
         renderClassBoard();
         renderClassicMasterTable();
 
         if (!isUndo) {
-            const label = res.deputi_kpi_category || 'Tanpa Standar KPI';
-            showToast(`KPI ${sub.name} → ${label}`, async () => {
-                await updateSubjectKpi(subjectId, res.previous_kpi || '', true);
-                showToast(`KPI ${sub.name} dikembalikan.`);
+            const slotLabel = (slot === 'tahsin') ? 'KPI Tahsin' : 'KPI';
+            const shownVal = (slot === 'tahsin') ? res.deputi_kpi_tahsin_category : res.deputi_kpi_category;
+            const label = shownVal || 'Tanpa Standar KPI';
+            showToast(`${slotLabel} ${sub.name} → ${label}`, async () => {
+                await updateSubjectKpi(subjectId, res.previous_kpi || '', slot, true);
+                showToast(`${slotLabel} ${sub.name} dikembalikan.`);
             });
         }
     } catch (err) {
@@ -2492,15 +2520,10 @@ function addBulkRows(count = 1, prefillList = null) {
                 <select name="types[]" class="form-control" style="font-size:0.82rem; padding:6px 6px;">
                     <option value="Umum" ${item.type === 'Umum' ? 'selected' : ''}>Umum</option>
                     <option value="Diniyah" ${item.type === 'Diniyah' ? 'selected' : ''}>Diniyah</option>
-                    <option value="Tahfidz" ${item.type === 'Tahfidz' ? 'selected' : ''}>Tahfidz</option>
+                    <option value="Tahfidz" ${item.type === 'Tahfidz' ? 'selected' : ''}>Tahfidz / TAHTA</option>
                     <option value="Tahsin" ${item.type === 'Tahsin' ? 'selected' : ''}>Tahsin</option>
                     <option value="Baca Latin" ${item.type === 'Baca Latin' ? 'selected' : ''}>Baca Latin</option>
                     <option value="National Kurikulum" ${item.type === 'National Kurikulum' ? 'selected' : ''}>National Kurikulum</option>
-                </select>
-            </td>
-            <td>
-                <select name="deputi_kpi_categories[]" class="form-control" style="font-size:0.8rem; padding:6px 6px;">
-                    ${getBulkKpiOptionsHtml(item.kpi || '')}
                 </select>
             </td>
             <td style="text-align:center;">

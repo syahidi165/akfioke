@@ -4895,6 +4895,13 @@ class MasterController extends Controller {
             if ((int)($existsTahsin['cnt'] ?? 0) === 0) {
                 Database::execute("ALTER TABLE `teacher_subjects` ADD COLUMN `deputi_kpi_tahsin_category` VARCHAR(100) NULL DEFAULT NULL AFTER `deputi_kpi_category`");
             }
+            $existsSubTahsin = Database::fetch(
+                "SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'subjects' AND COLUMN_NAME = 'deputi_kpi_tahsin_category'"
+            );
+            if ((int)($existsSubTahsin['cnt'] ?? 0) === 0) {
+                Database::execute("ALTER TABLE `subjects` ADD COLUMN `deputi_kpi_tahsin_category` VARCHAR(100) NULL DEFAULT NULL AFTER `deputi_kpi_category`");
+            }
         } catch (\Throwable $e) {
             // Abaikan bila tanpa hak DDL
         }
@@ -5831,9 +5838,12 @@ class MasterController extends Controller {
 
     public function apiUpdateSubjectKpi(): void {
         $this->requireRole(['operator_sekolah', 'operator_yayasan']);
+        self::ensureTeacherSubjectKpiColumn();
         $unitId = Auth::hasRole('operator_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());
         $taId = Auth::academicYearId();
         $subjectId = (int)($_POST['subject_id'] ?? 0);
+        $kpiSlot = trim((string)($_POST['kpi_slot'] ?? 'default'));
+        $isTahsinSlot = ($kpiSlot === 'tahsin');
         $newKpi = trim((string)($_POST['deputi_kpi_category'] ?? ''));
         $newKpiVal = $newKpi !== '' ? $newKpi : null;
 
@@ -5841,7 +5851,7 @@ class MasterController extends Controller {
             $this->sendJsonResponse(['ok' => false, 'message' => 'Mata pelajaran tidak valid.'], 422);
         }
 
-        $sub = Database::fetch("SELECT id, name, deputi_kpi_category FROM subjects WHERE id = ? AND unit_id = ?", [$subjectId, $unitId]);
+        $sub = Database::fetch("SELECT id, name, deputi_kpi_category, deputi_kpi_tahsin_category FROM subjects WHERE id = ? AND unit_id = ?", [$subjectId, $unitId]);
         if (!$sub) {
             $this->sendJsonResponse(['ok' => false, 'message' => 'Mata pelajaran tidak ditemukan pada unit sekolah ini.'], 404);
         }
@@ -5856,12 +5866,13 @@ class MasterController extends Controller {
             }
         }
 
-        $prevKpi = $sub['deputi_kpi_category'] ?? null;
+        $colName = $isTahsinSlot ? 'deputi_kpi_tahsin_category' : 'deputi_kpi_category';
+        $prevKpi = $sub[$colName] ?? null;
         Database::execute(
-            "UPDATE subjects SET deputi_kpi_category = ?, updated_at = NOW() WHERE id = ? AND unit_id = ?",
+            "UPDATE subjects SET {$colName} = ?, updated_at = NOW() WHERE id = ? AND unit_id = ?",
             [$newKpiVal, $subjectId, $unitId]
         );
-        if ($newKpiVal !== null) {
+        if (!$isTahsinSlot && $newKpiVal !== null) {
             try {
                 $std = Database::fetch(
                     "SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1",
@@ -5881,15 +5892,17 @@ class MasterController extends Controller {
             'UPDATE_SUBJECT_KPI',
             'subjects',
             $subjectId,
-            ['deputi_kpi_category' => $prevKpi],
-            ['deputi_kpi_category' => $newKpiVal]
+            [$colName => $prevKpi],
+            [$colName => $newKpiVal, 'kpi_slot' => $kpiSlot]
         );
 
         $this->sendJsonResponse([
-            'ok'                  => true,
-            'subject_id'          => $subjectId,
-            'deputi_kpi_category' => $newKpiVal,
-            'previous_kpi'        => $prevKpi
+            'ok'                         => true,
+            'subject_id'                 => $subjectId,
+            'kpi_slot'                   => $kpiSlot,
+            'deputi_kpi_category'        => $isTahsinSlot ? ($sub['deputi_kpi_category'] ?? null) : $newKpiVal,
+            'deputi_kpi_tahsin_category' => $isTahsinSlot ? $newKpiVal : ($sub['deputi_kpi_tahsin_category'] ?? null),
+            'previous_kpi'               => $prevKpi
         ]);
     }
 

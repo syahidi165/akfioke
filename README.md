@@ -274,6 +274,7 @@ akfioke/
 │   ├── migrate_po_rapbs_smtp.php           # Migrasi SMTP Kepsek terpisah, PO<->RAPBS, Non-RAPBS, & mutasi RAPBS
 │   ├── migrate_shared_po_and_deputi_smtp.php # Migrasi PO Gedung Bersama Multi-Unit, SMTP Deputi, & Aset Bersama
 │   ├── migrate_students_dapodik_columns.php # Migrasi 13 kolom tambahan format resmi 28 kolom Dapodik siswa
+│   ├── migrate_subjects_tahsin_kpi.php      # Migrasi kolom deputi_kpi_tahsin_category pada subjects (2 KPI TAHTA di Kanban)
 │   ├── migrate_tahfidz_effective_months.php # Migrasi kolom effective_months pada tahfidz_targets (default 10 bulan)
 │   ├── migrate_teacher_subjects_kpi.php     # Migrasi kolom override deputi_kpi_category per kelas pada teacher_subjects
 │   ├── migrate_teacher_subjects_tahsin_kpi.php # Migrasi kolom deputi_kpi_tahsin_category (KPI Tahsin per kelas pada TAHTA)
