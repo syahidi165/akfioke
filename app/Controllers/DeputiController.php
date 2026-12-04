@@ -1211,12 +1211,25 @@ class DeputiController extends Controller {
         }
 
         if ($id > 0) {
+            $oldRow = Database::fetch("SELECT kpi_category FROM deputi_kpi_standards WHERE id = ?", [$id]);
+            $oldCat = strtoupper(trim((string)($oldRow['kpi_category'] ?? '')));
             Database::execute(
                 "UPDATE deputi_kpi_standards 
                  SET kpi_category = ?, kkm_score = ?, target_achievement_pct = ?, objective_description = ? 
                  WHERE id = ?",
                 [$kpiCategory, $kkmScore, $targetPct, $desc, $id]
             );
+            if ($oldCat !== '' && $oldCat !== $kpiCategory) {
+                try {
+                    Database::execute(
+                        "UPDATE subjects SET deputi_kpi_category = ?, updated_at = NOW()
+                         WHERE unit_id = ? AND UPPER(TRIM(COALESCE(deputi_kpi_category, ''))) = ?",
+                        [$kpiCategory, $unitId, $oldCat]
+                    );
+                } catch (\Throwable $eRen) {
+                    // Abaikan
+                }
+            }
         } else {
             Database::execute(
                 "INSERT INTO deputi_kpi_standards 

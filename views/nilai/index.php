@@ -14,6 +14,7 @@ $months = [
 $totalSiswa = count($students);
 $isKkmLocked = !empty($isKkmLocked);
 $kpiStandard = $kpiStandard ?? null;
+$tahfidzTahsinInfo = $tahfidzTahsinInfo ?? null;
 $kkmAktif = (float)($effectiveKkm ?? ($students[0]['kkm'] ?? 75.0));
 $sudahDiisi = count(array_filter($students, fn($s) => $s['score'] !== null && $s['score'] !== ''));
 $belumDiisi = $totalSiswa - $sudahDiisi;
@@ -260,7 +261,25 @@ $rataKelas = $sudahDiisi > 0 ? round($totalNilaiSum / $sudahDiisi, 1) : 0;
                                 Mengikuti KPI Deputi: <strong><?= SecurityHelper::escape($kpiStandard['kpi_category']) ?></strong>
                                 (Target Lulus: <?= (int)$kpiStandard['target_achievement_pct'] ?>%) &bull; Terkunci
                             </span>
-                        <?php else: ?>
+                        <?php endif; ?>
+                        <?php if (!empty($tahfidzTahsinInfo)): ?>
+                            <?php
+                                $ttTargets = $tahfidzTahsinInfo['targets'] ?? [];
+                                $ttPreview = '';
+                                if (!empty($ttTargets)) {
+                                    $parts = [];
+                                    foreach (array_slice($ttTargets, 0, 3) as $tg) {
+                                        $label = $tg['grade_or_employee_id'] ? ('Kls/Tk ' . $tg['grade_or_employee_id'] . ': ') : '';
+                                        $parts[] = $label . ($tg['target_info'] ?: ($tg['target_lines'] . ' baris'));
+                                    }
+                                    $ttPreview = ' (' . implode('; ', $parts) . (count($ttTargets) > 3 ? '; ...' : '') . ')';
+                                }
+                            ?>
+                            <span class="badge" style="background: #ecfeff; color: #0e7490; border: 1px solid #a5f3fc; font-size: 0.77rem; padding: 5px 10px;">
+                                <i class="fa-solid fa-book-quran" style="margin-right: 4px;"></i>
+                                KPI <?= SecurityHelper::escape($tahfidzTahsinInfo['kind']) ?> mengikuti Target Modul Tahfidz &amp; Tahsin<?= SecurityHelper::escape($ttPreview) ?>
+                            </span>
+                        <?php elseif (!$isKkmLocked): ?>
                             <span class="badge" style="background: #fffbeb; color: #b45309; border: 1px solid #fde68a; font-size: 0.76rem; padding: 5px 10px;">
                                 <i class="fa-solid fa-triangle-exclamation" style="margin-right: 4px;"></i>
                                 Mapel belum terhubung ke KPI Deputi (KKM manual, default 75)

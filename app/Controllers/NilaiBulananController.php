@@ -99,6 +99,7 @@ class NilaiBulananController extends Controller {
         }
 
         $kpiStandard = ($selectedSubjectId > 0) ? self::resolveSubjectKpiKkm($selectedSubjectId, $taId) : null;
+        $tahfidzTahsinInfo = ($selectedSubjectId > 0) ? self::resolveTahfidzTahsinInfo($selectedSubjectId, $taId) : null;
         $isKkmLocked = ($kpiStandard !== null);
         $effectiveKkm = $isKkmLocked ? (float)$kpiStandard['kkm_score'] : (float)($students[0]['kkm'] ?? 75.0);
 
@@ -137,40 +138,203 @@ class NilaiBulananController extends Controller {
             'monthStatus'       => $monthStatus,
             'isExecutive'       => $isExecutive,
             'kpiStandard'       => $kpiStandard,
+            'tahfidzTahsinInfo' => $tahfidzTahsinInfo,
             'isKkmLocked'       => $isKkmLocked,
             'effectiveKkm'      => $effectiveKkm
         ]);
     }
 
     public static function resolveSubjectKpiKkm(int $subjectId, int $taId): ?array {
-        if ($subjectId <= 0 || $taId <= 0) {
+        if ($subjectId <= 0) {
             return null;
         }
         try {
-            $row = Database::fetch(
-                "SELECT dks.kpi_category, dks.kkm_score, dks.target_achievement_pct
-                 FROM subjects s
-                 JOIN deputi_kpi_standards dks
-                   ON dks.unit_id = s.unit_id
-                  AND dks.academic_year_id = ?
-                  AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(s.deputi_kpi_category))
-                 WHERE s.id = ?
-                   AND s.deputi_kpi_category IS NOT NULL
-                   AND TRIM(s.deputi_kpi_category) != ''
-                 LIMIT 1",
-                [$taId, $subjectId]
+            $sub = Database::fetch(
+                "SELECT id, unit_id, name, code, type, deputi_kpi_category FROM subjects WHERE id = ? LIMIT 1",
+                [$subjectId]
             );
-            if ($row) {
-                return [
-                    'kpi_category'           => $row['kpi_category'],
-                    'kkm_score'              => (float)$row['kkm_score'],
-                    'target_achievement_pct' => (float)$row['target_achievement_pct'],
-                ];
+            if (!$sub) {
+                return null;
+            }
+            $unitId = (int)$sub['unit_id'];
+            $standards = [];
+            if ($taId > 0) {
+                $standards = Database::fetchAll(
+                    "SELECT kpi_category, kkm_score, target_achievement_pct
+                     FROM deputi_kpi_standards
+                     WHERE unit_id = ? AND academic_year_id = ?
+                     ORDER BY id DESC",
+                    [$unitId, $taId]
+                );
+            }
+            if (empty($standards)) {
+                $standards = Database::fetchAll(
+                    "SELECT kpi_category, kkm_score, target_achievement_pct
+                     FROM deputi_kpi_standards
+                     WHERE unit_id = ?
+                     ORDER BY academic_year_id DESC, id DESC",
+                    [$unitId]
+                );
+            }
+            if (empty($standards)) {
+                return null;
+            }
+
+            $subKpi = strtoupper(trim((string)($sub['deputi_kpi_category'] ?? '')));
+            $subNameUpper = strtoupper(trim((string)($sub['name'] ?? '')));
+            $subTypeUpper = strtoupper(trim((string)($sub['type'] ?? '')));
+
+            // 1. Exact Match pada subjects.deputi_kpi_category
+            if ($subKpi !== '') {
+                foreach ($standards as $st) {
+                    if (strtoupper(trim((string)$st['kpi_category'])) === $subKpi) {
+                        return [
+                            'kpi_category'           => $st['kpi_category'],
+                            'kkm_score'              => (float)$st['kkm_score'],
+                            'target_achievement_pct' => (float)$st['target_achievement_pct'],
+                            'match_source'           => 'exact',
+                        ];
+                    }
+                }
+            }
+
+            // 2. Tahfidz / Tahsin Match
+            $isSubTahfidz = ($subTypeUpper === 'TAHFIDZ')
+                || str_contains($subNameUpper, 'TAHFIDZ') || str_contains($subNameUpper, 'TAHFIZH')
+                || str_contains($subNameUpper, 'HAFALAN') || str_contains($subNameUpper, 'TAHTA')
+                || str_contains($subKpi, 'TAHFIDZ') || str_contains($subKpi, 'TAHFIZH') || str_contains($subKpi, 'TAHTA');
+            $isSubTahsin = !$isSubTahfidz && (
+                ($subTypeUpper === 'TAHSIN')
+                || str_contains($subNameUpper, 'TAHSIN') || str_contains($subNameUpper, 'TAJWID') || str_contains($subNameUpper, 'TILAWAH')
+                || str_contains($subKpi, 'TAHSIN') || str_contains($subKpi, 'TAJWID') || str_contains($subKpi, 'TILAWAH')
+            );
+            if ($isSubTahfidz || $isSubTahsin) {
+                foreach ($standards as $st) {
+                    $cat = strtoupper(trim((string)$st['kpi_category']));
+                    $catTahfidz = str_contains($cat, 'TAHFIZH') || str_contains($cat, 'TAHFIDZ') || str_contains($cat, 'HAFALAN') || str_contains($cat, 'TAHTA');
+                    $catTahsin = !$catTahfidz && (str_contains($cat, 'TAHSIN') || str_contains($cat, 'TAJWID') || str_contains($cat, 'TILAWAH'));
+                    if (($isSubTahfidz && $catTahfidz) || ($isSubTahsin && $catTahsin)) {
+                        return [
+                            'kpi_category'           => $st['kpi_category'],
+                            'kkm_score'              => (float)$st['kkm_score'],
+                            'target_achievement_pct' => (float)$st['target_achievement_pct'],
+                            'match_source'           => 'tahfidz_tahsin',
+                        ];
+                    }
+                }
+            }
+
+            // 3. Sinonim Dwibahasa & Nama Mapel (identik dengan DeputiController::evaluateKpiStandard)
+            $synonymMap = [
+                'MATH'             => ['MATEMATIKA', 'MTK', 'MATH'],
+                'MATEMATIKA'       => ['MATEMATIKA', 'MTK', 'MATH'],
+                'SCIENCE'          => ['IPA', 'IPAS', 'SAINS', 'SCIENCE', 'ILMU PENGETAHUAN ALAM'],
+                'IPA'              => ['IPA', 'IPAS', 'SAINS', 'SCIENCE'],
+                'INDONESIAN'       => ['BAHASA INDONESIA', 'B. INDONESIA', 'B.INDO', 'INDONESIAN'],
+                'BAHASA INDONESIA' => ['BAHASA INDONESIA', 'B. INDONESIA', 'B.INDO', 'INDONESIAN'],
+                'ENGLISH'          => ['BAHASA INGGRIS', 'B. INGGRIS', 'ENGLISH'],
+                'BAHASA INGGRIS'   => ['BAHASA INGGRIS', 'B. INGGRIS', 'ENGLISH'],
+                'ARABIC'           => ['BAHASA ARAB', 'B. ARAB', 'ARABIC'],
+                'BAHASA ARAB'      => ['BAHASA ARAB', 'B. ARAB', 'ARABIC'],
+                'PHYSIC'           => ['FISIKA', 'PHYSIC'],
+                'FISIKA'           => ['FISIKA', 'PHYSIC'],
+                'CHEMISTRY'        => ['KIMIA', 'CHEMISTRY'],
+                'KIMIA'            => ['KIMIA', 'CHEMISTRY'],
+                'BIOLOGY'          => ['BIOLOGI', 'BIOLOGY'],
+                'BIOLOGI'          => ['BIOLOGI', 'BIOLOGY'],
+                'DINIYAH'          => ['DINIYAH', 'FIQIH', 'FIKIH', 'AQIDAH', 'AKIDAH', 'AKHLAK', 'SKI', 'PAI', 'PENDIDIKAN AGAMA', 'HADITS', 'SIRAH'],
+                'TUHFATUL'         => ['TUHFATUL', 'TAJWID'],
+            ];
+
+            foreach ($standards as $st) {
+                $cat = strtoupper(trim((string)$st['kpi_category']));
+                if ($cat === '') {
+                    continue;
+                }
+                if (str_contains($subNameUpper, $cat) || str_contains($cat, $subNameUpper)) {
+                    return [
+                        'kpi_category'           => $st['kpi_category'],
+                        'kkm_score'              => (float)$st['kkm_score'],
+                        'target_achievement_pct' => (float)$st['target_achievement_pct'],
+                        'match_source'           => 'synonym',
+                    ];
+                }
+                foreach ($synonymMap as $key => $syns) {
+                    if ($cat === $key || str_contains($cat, $key)) {
+                        foreach ($syns as $tok) {
+                            if (str_contains($subNameUpper, $tok) || ($subKpi !== '' && str_contains($subKpi, $tok))) {
+                                return [
+                                    'kpi_category'           => $st['kpi_category'],
+                                    'kkm_score'              => (float)$st['kkm_score'],
+                                    'target_achievement_pct' => (float)$st['target_achievement_pct'],
+                                    'match_source'           => 'synonym',
+                                ];
+                            }
+                        }
+                    }
+                }
             }
         } catch (\Throwable $e) {
             return null;
         }
         return null;
+    }
+
+    public static function resolveTahfidzTahsinInfo(int $subjectId, int $taId): ?array {
+        if ($subjectId <= 0) {
+            return null;
+        }
+        try {
+            $sub = Database::fetch(
+                "SELECT id, unit_id, name, type, deputi_kpi_category FROM subjects WHERE id = ? LIMIT 1",
+                [$subjectId]
+            );
+            if (!$sub) {
+                return null;
+            }
+            $nameUp = strtoupper(trim((string)($sub['name'] ?? '')));
+            $typeUp = strtoupper(trim((string)($sub['type'] ?? '')));
+            $kpiUp = strtoupper(trim((string)($sub['deputi_kpi_category'] ?? '')));
+
+            $isTahfidz = ($typeUp === 'TAHFIDZ')
+                || str_contains($nameUp, 'TAHFIDZ') || str_contains($nameUp, 'TAHFIZH')
+                || str_contains($nameUp, 'HAFALAN') || str_contains($nameUp, 'TAHTA')
+                || str_contains($kpiUp, 'TAHFIDZ') || str_contains($kpiUp, 'TAHFIZH') || str_contains($kpiUp, 'TAHTA');
+            $isTahsin = !$isTahfidz && (
+                ($typeUp === 'TAHSIN')
+                || str_contains($nameUp, 'TAHSIN') || str_contains($nameUp, 'TAJWID') || str_contains($nameUp, 'TILAWAH')
+                || str_contains($kpiUp, 'TAHSIN') || str_contains($kpiUp, 'TAJWID') || str_contains($kpiUp, 'TILAWAH')
+            );
+
+            if (!$isTahfidz && !$isTahsin) {
+                return null;
+            }
+
+            $targets = Database::fetchAll(
+                "SELECT grade_or_employee_id, target_lines, baseline_info, target_info
+                 FROM tahfidz_targets
+                 WHERE unit_id = ? AND academic_year_id = ? AND target_for = 'Siswa'
+                 ORDER BY id ASC",
+                [(int)$sub['unit_id'], $taId]
+            );
+            if (empty($targets)) {
+                $targets = Database::fetchAll(
+                    "SELECT grade_or_employee_id, target_lines, baseline_info, target_info
+                     FROM tahfidz_targets
+                     WHERE unit_id = ? AND target_for = 'Siswa'
+                     ORDER BY academic_year_id DESC, id ASC
+                     LIMIT 6",
+                    [(int)$sub['unit_id']]
+                );
+            }
+
+            return [
+                'kind'    => $isTahfidz ? 'Tahfidz' : 'Tahsin',
+                'targets' => $targets
+            ];
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     public function saveGrades(): void {
