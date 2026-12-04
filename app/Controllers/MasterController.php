@@ -4782,6 +4782,60 @@ class MasterController extends Controller {
         $this->redirect(Auth::baseUrl() . '/subjects');
     }
 
+    public function deleteSubject(): void {
+        $this->requireRole(['operator_sekolah', 'operator_yayasan']);
+        $id = (int)($_POST['id'] ?? 0);
+        $unitId = Auth::hasRole('operator_sekolah') ? (int)Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());
+
+        if ($id <= 0) {
+            $this->setFlash('danger', 'Mata pelajaran tidak valid.');
+            $this->redirect(Auth::baseUrl() . '/subjects');
+            return;
+        }
+
+        $sub = Database::fetch("SELECT * FROM subjects WHERE id = ?", [$id]);
+        if (!$sub) {
+            $this->setFlash('danger', 'Data mata pelajaran tidak ditemukan.');
+            $this->redirect(Auth::baseUrl() . '/subjects');
+            return;
+        }
+
+        if (Auth::hasRole('operator_sekolah') && (int)$sub['unit_id'] !== $unitId) {
+            $this->setFlash('danger', 'Akses Ditolak: Anda tidak dapat menghapus mata pelajaran unit sekolah lain.');
+            $this->redirect(Auth::baseUrl() . '/subjects');
+            return;
+        }
+
+        // Cek apakah sudah memiliki data nilai siswa (student_grades)
+        $gradeRow = Database::fetch("SELECT COUNT(*) as cnt FROM student_grades WHERE subject_id = ?", [$id]);
+        $gradeCount = (int)($gradeRow['cnt'] ?? 0);
+        if ($gradeCount > 0) {
+            $this->setFlash('danger', "Mata pelajaran '{$sub['name']}' ({$sub['code']}) tidak dapat dihapus karena sudah memiliki {$gradeCount} data nilai siswa.");
+            $this->redirect(Auth::baseUrl() . '/subjects');
+            return;
+        }
+
+        try {
+            // Lepaskan referensi opsional pada supervisi_sessions jika ada (FK RESTRICT)
+            try {
+                $supRow = Database::fetch("SELECT COUNT(*) as cnt FROM supervisi_sessions WHERE subject_id = ?", [$id]);
+                if ((int)($supRow['cnt'] ?? 0) > 0) {
+                    Database::execute("UPDATE supervisi_sessions SET subject_id = NULL WHERE subject_id = ?", [$id]);
+                }
+            } catch (\Throwable $eSup) {
+                // Abaikan bila kolom tidak nullable; akan tertangkap oleh blok catch penghapusan di bawah
+            }
+
+            Database::execute("DELETE FROM subjects WHERE id = ?", [$id]);
+            AuditLog::log('DELETE_SUBJECT', 'subjects', $id, $sub, null);
+            $this->setFlash('success', "Mata pelajaran '{$sub['name']}' ({$sub['code']}) berhasil dihapus.");
+        } catch (\Throwable $e) {
+            $this->setFlash('danger', "Mata pelajaran '{$sub['name']}' tidak dapat dihapus karena masih terhubung dengan data sesi supervisi atau relasi akademik aktif lainnya.");
+        }
+
+        $this->redirect(Auth::baseUrl() . '/subjects');
+    }
+
     public function assignTeacherSubject(): void {
         $this->requireRole(['operator_sekolah', 'operator_yayasan']);
         $unitId = Auth::hasRole('operator_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());

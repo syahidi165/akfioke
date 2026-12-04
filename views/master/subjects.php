@@ -850,9 +850,14 @@ foreach ($assignments as $asg) {
                                         </td>
                                         <td style="text-align: center;">
                                             <?php if ($canEdit): ?>
-                                                <button type="button" class="btn btn-outline btn-sm" onclick='editSubject(<?= json_encode($sub) ?>)' title="Edit Mapel">
-                                                    <i class="fa-solid fa-pen-to-square"></i> Edit
-                                                </button>
+                                                <div style="display: inline-flex; gap: 4px;">
+                                                    <button type="button" class="btn btn-outline btn-sm" onclick='editSubject(<?= json_encode($sub) ?>)' title="Edit Mapel">
+                                                        <i class="fa-solid fa-pen-to-square"></i> Edit
+                                                    </button>
+                                                    <button type="button" class="btn btn-outline btn-sm" style="color: #ef4444; border-color: rgba(239, 68, 68, 0.35);" onclick="confirmDeleteSubject(<?= (int)$sub['id'] ?>, <?= htmlspecialchars(json_encode($sub['name']), ENT_QUOTES) ?>, <?= htmlspecialchars(json_encode($sub['code']), ENT_QUOTES) ?>)" title="Hapus Mapel">
+                                                        <i class="fa-solid fa-trash-can"></i>
+                                                    </button>
+                                                </div>
                                             <?php else: ?>
                                                 -
                                             <?php endif; ?>
@@ -1034,6 +1039,12 @@ foreach ($assignments as $asg) {
         </div>
     </div>
 </div>
+
+<!-- Hidden Form Hapus Mapel -->
+<form id="deleteSubjectForm" method="POST" action="<?= $baseUrl ?>/subjects/delete" style="display: none;">
+    <?= CSRF::field() ?>
+    <input type="hidden" name="id" id="del_sub_id" value="0">
+</form>
 
 <!-- Toast Notification + Undo -->
 <div id="posToast" class="pos-toast">
@@ -1356,7 +1367,10 @@ function renderClassicMasterTable() {
             }
         }
         const editBtn = POS_DATA.canEdit
-            ? `<button type="button" class="btn btn-outline btn-sm" onclick='editSubject(${JSON.stringify(sub)})'><i class="fa-solid fa-pen-to-square"></i> Edit</button>`
+            ? `<div style="display:inline-flex; gap:4px;">
+                <button type="button" class="btn btn-outline btn-sm" onclick='editSubject(${JSON.stringify(sub)})'><i class="fa-solid fa-pen-to-square"></i> Edit</button>
+                <button type="button" class="btn btn-outline btn-sm" style="color:#ef4444; border-color:rgba(239,68,68,0.35);" title="Hapus Mapel" onclick='confirmDeleteSubject(${Number(sub.id)}, ${JSON.stringify(sub.name)}, ${JSON.stringify(sub.code)})'><i class="fa-solid fa-trash-can"></i></button>
+               </div>`
             : '-';
         return `<tr>
             <td><code>${esc(sub.code)}</code></td>
@@ -1966,7 +1980,10 @@ function renderKpiBoard() {
                 ondragend="onDragEndAll(event)">
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
                     <div style="font-weight:700; font-size:0.85rem; color:#0f172a;">${esc(s.name)}</div>
-                    <button type="button" class="pos-icon-btn" title="Edit Mapel" onclick='editSubject(${JSON.stringify(s)})'><i class="fa-solid fa-pen"></i></button>
+                    <div style="display:inline-flex; gap:4px; flex-shrink:0;">
+                        <button type="button" class="pos-icon-btn" title="Edit Mapel" onclick='editSubject(${JSON.stringify(s)})'><i class="fa-solid fa-pen"></i></button>
+                        <button type="button" class="pos-icon-btn danger" title="Hapus Mapel" onclick='confirmDeleteSubject(${Number(s.id)}, ${JSON.stringify(s.name)}, ${JSON.stringify(s.code)})'><i class="fa-solid fa-trash-can"></i></button>
+                    </div>
                 </div>
                 <div style="font-size:0.75rem; color:#64748b; margin-top:3px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     <code>${esc(s.code)}</code>
@@ -2088,6 +2105,17 @@ function editSubject(s) {
 }
 function closeSubjectModal() {
     document.getElementById('subjectModal').classList.remove('active');
+}
+function confirmDeleteSubject(id, name, code) {
+    if (!confirm(`Hapus mata pelajaran "${name}" (${code})?\n\nCatatan: Plotting guru/kelas pada mapel ini akan ikut dilepas. Mapel yang sudah memiliki data nilai siswa tidak dapat dihapus.`)) {
+        return;
+    }
+    const form = document.getElementById('deleteSubjectForm');
+    const idInput = document.getElementById('del_sub_id');
+    if (form && idInput) {
+        idInput.value = String(id);
+        form.submit();
+    }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
