@@ -6197,8 +6197,8 @@ class MasterController extends Controller {
         );
 
         $deputiUserId = $isYayasan
-            ? (int)($_GET['deputi_user_id'] ?? ($deputis[0]['id'] ?? Auth::userId()))
-            : (int)Auth::userId();
+            ? (int)($_GET['deputi_user_id'] ?? ($deputis[0]['id'] ?? Auth::id()))
+            : (int)Auth::id();
 
         $selectedDeputi = null;
         foreach ($deputis as $d) {
@@ -6238,7 +6238,7 @@ class MasterController extends Controller {
         $this->ensureDeputiSmtpSchema();
 
         $isYayasan = Auth::hasRole('operator_yayasan') && Auth::activeRoleName() === 'operator_yayasan';
-        $deputiUserId = $isYayasan ? (int)($_POST['deputi_user_id'] ?? Auth::userId()) : (int)Auth::userId();
+        $deputiUserId = $isYayasan ? (int)($_POST['deputi_user_id'] ?? Auth::id()) : (int)Auth::id();
 
         $host = trim($_POST['host'] ?? '');
         $port = (int)($_POST['port'] ?? 587);
@@ -6298,7 +6298,7 @@ class MasterController extends Controller {
         $this->ensureDeputiSmtpSchema();
 
         $isYayasan = Auth::hasRole('operator_yayasan') && Auth::activeRoleName() === 'operator_yayasan';
-        $deputiUserId = $isYayasan ? (int)($_POST['deputi_user_id'] ?? Auth::userId()) : (int)Auth::userId();
+        $deputiUserId = $isYayasan ? (int)($_POST['deputi_user_id'] ?? Auth::id()) : (int)Auth::id();
         $targetEmail = trim($_POST['test_email'] ?? '');
 
         $smtp = Database::fetch(
