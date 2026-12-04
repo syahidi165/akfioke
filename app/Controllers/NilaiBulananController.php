@@ -98,7 +98,7 @@ class NilaiBulananController extends Controller {
             ];
         }
 
-        $kpiStandard = ($selectedSubjectId > 0) ? self::resolveSubjectKpiKkm($selectedSubjectId, $taId) : null;
+        $kpiStandard = ($selectedSubjectId > 0) ? self::resolveSubjectKpiKkm($selectedSubjectId, $taId, $selectedClassId) : null;
         $tahfidzTahsinInfo = ($selectedSubjectId > 0) ? self::resolveTahfidzTahsinInfo($selectedSubjectId, $taId) : null;
         $isKkmLocked = ($kpiStandard !== null);
         $effectiveKkm = $isKkmLocked ? (float)$kpiStandard['kkm_score'] : (float)($students[0]['kkm'] ?? 75.0);
@@ -144,11 +144,12 @@ class NilaiBulananController extends Controller {
         ]);
     }
 
-    public static function resolveSubjectKpiKkm(int $subjectId, int $taId): ?array {
+    public static function resolveSubjectKpiKkm(int $subjectId, int $taId, int $classId = 0): ?array {
         if ($subjectId <= 0) {
             return null;
         }
         try {
+            MasterController::ensureTeacherSubjectKpiColumn();
             $sub = Database::fetch(
                 "SELECT id, unit_id, name, code, type, deputi_kpi_category FROM subjects WHERE id = ? LIMIT 1",
                 [$subjectId]
@@ -178,6 +179,33 @@ class NilaiBulananController extends Controller {
             }
             if (empty($standards)) {
                 return null;
+            }
+
+            // 0. Prioritas tertinggi: Override KPI per Kelas di teacher_subjects
+            if ($classId > 0 && $taId > 0) {
+                try {
+                    $tsOv = Database::fetch(
+                        "SELECT deputi_kpi_category FROM teacher_subjects
+                         WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?
+                         LIMIT 1",
+                        [$subjectId, $classId, $taId]
+                    );
+                    $ovCat = strtoupper(trim((string)($tsOv['deputi_kpi_category'] ?? '')));
+                    if ($ovCat !== '') {
+                        foreach ($standards as $st) {
+                            if (strtoupper(trim((string)$st['kpi_category'])) === $ovCat) {
+                                return [
+                                    'kpi_category'           => $st['kpi_category'],
+                                    'kkm_score'              => (float)$st['kkm_score'],
+                                    'target_achievement_pct' => (float)$st['target_achievement_pct'],
+                                    'match_source'           => 'class_override',
+                                ];
+                            }
+                        }
+                    }
+                } catch (\Throwable $eOv) {
+                    // Abaikan bila kolom belum tersedia
+                }
             }
 
             $subKpi = strtoupper(trim((string)($sub['deputi_kpi_category'] ?? '')));
@@ -349,7 +377,7 @@ class NilaiBulananController extends Controller {
         $userId = Auth::id();
         $isExecutive = Auth::hasAnyRole(['waka_kurikulum', 'kepala_sekolah', 'deputi_pendidikan', 'operator_yayasan']);
 
-        $kpiStandard = self::resolveSubjectKpiKkm($subjectId, $taId);
+        $kpiStandard = self::resolveSubjectKpiKkm($subjectId, $taId, $classId);
         if ($kpiStandard !== null) {
             $kkm = (float)$kpiStandard['kkm_score'];
         }
@@ -630,14 +658,17 @@ class NilaiBulananController extends Controller {
             }
         }
 
+        MasterController::ensureTeacherSubjectKpiColumn();
         $grades = Database::fetchAll(
             "SELECT g.*, COALESCE(dks.kkm_score, g.kkm) as kkm, sub.name as subject_name, sub.code as subject_code, sub.type as subject_type 
              FROM student_grades g 
              JOIN subjects sub ON g.subject_id = sub.id 
+             LEFT JOIN teacher_subjects ts
+               ON ts.subject_id = g.subject_id AND ts.class_id = g.class_id AND ts.academic_year_id = g.academic_year_id
              LEFT JOIN deputi_kpi_standards dks
                ON dks.unit_id = sub.unit_id
               AND dks.academic_year_id = g.academic_year_id
-              AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(sub.deputi_kpi_category, '')))
+              AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category, '')))
              WHERE g.student_id = ? AND g.academic_year_id = ? AND g.month_num = ? 
              ORDER BY sub.type ASC, sub.name ASC",
             [$studentId, $taId, $monthNum]
@@ -800,14 +831,17 @@ class NilaiBulananController extends Controller {
             }
         }
 
+        MasterController::ensureTeacherSubjectKpiColumn();
         $grades = Database::fetchAll(
             "SELECT g.*, COALESCE(dks.kkm_score, g.kkm) as kkm, sub.name as subject_name, sub.code as subject_code, sub.type as subject_type 
              FROM student_grades g 
              JOIN subjects sub ON g.subject_id = sub.id 
+             LEFT JOIN teacher_subjects ts
+               ON ts.subject_id = g.subject_id AND ts.class_id = g.class_id AND ts.academic_year_id = g.academic_year_id
              LEFT JOIN deputi_kpi_standards dks
                ON dks.unit_id = sub.unit_id
               AND dks.academic_year_id = g.academic_year_id
-              AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(sub.deputi_kpi_category, '')))
+              AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category, '')))
              WHERE g.student_id = ? AND g.academic_year_id = ? AND g.month_num = ? 
              ORDER BY sub.type ASC, sub.name ASC",
             [$studentId, $taId, $monthNum]

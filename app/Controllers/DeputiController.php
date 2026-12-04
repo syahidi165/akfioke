@@ -1154,29 +1154,77 @@ class DeputiController extends Controller {
         }
         $nameTokens = array_values(array_unique($nameTokens));
 
-        $subSql = "SELECT id, name FROM subjects WHERE unit_id = ? AND (UPPER(TRIM(COALESCE(deputi_kpi_category, ''))) = ?";
-        $subParams = [$unitId, $cat];
-        foreach ($nameTokens as $tok) {
-            $subSql .= " OR name LIKE ?";
-            $subParams[] = '%' . $tok . '%';
+        MasterController::ensureTeacherSubjectKpiColumn();
+
+        // Kumpulkan label mapel yang terhubung (baik default di subjects maupun override per kelas di teacher_subjects)
+        $matchedLabels = [];
+        $defaultMatchedSubs = Database::fetchAll(
+            "SELECT id, name, deputi_kpi_category FROM subjects
+             WHERE unit_id = ? AND UPPER(TRIM(COALESCE(deputi_kpi_category, ''))) = ?
+             ORDER BY name ASC",
+            [$unitId, $cat]
+        );
+        foreach ($defaultMatchedSubs as $ms) {
+            $matchedLabels[] = $ms['name'];
         }
-        $subSql .= ") ORDER BY name ASC";
-        $matchedSubjects = Database::fetchAll($subSql, $subParams);
+        $overrideMatched = Database::fetchAll(
+            "SELECT DISTINCT sub.name as subject_name, c.name as class_name
+             FROM teacher_subjects ts
+             JOIN subjects sub ON ts.subject_id = sub.id
+             JOIN classes c ON ts.class_id = c.id
+             WHERE sub.unit_id = ? AND ts.academic_year_id = ?
+               AND UPPER(TRIM(COALESCE(ts.deputi_kpi_category, ''))) = ?
+             ORDER BY sub.name ASC, c.name ASC",
+            [$unitId, $taId, $cat]
+        );
+        foreach ($overrideMatched as $om) {
+            $matchedLabels[] = $om['subject_name'] . ' (' . $om['class_name'] . ')';
+        }
+
+        // Susun kondisi sinonim HANYA untuk baris yang kategori efektifnya masih kosong (anti tumpang tindih antar kelas)
+        $synCond = "1=0";
+        $synParams = [];
+        if (!empty($nameTokens)) {
+            $likes = [];
+            foreach ($nameTokens as $tok) {
+                $likes[] = "sub.name LIKE ?";
+                $synParams[] = '%' . $tok . '%';
+            }
+            $synCond = "(UPPER(TRIM(COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category, ''))) = '' AND (" . implode(' OR ', $likes) . "))";
+
+            $synSubs = Database::fetchAll(
+                "SELECT name FROM subjects sub
+                 WHERE sub.unit_id = ? AND UPPER(TRIM(COALESCE(sub.deputi_kpi_category, ''))) = ''
+                   AND (" . implode(' OR ', $likes) . ")
+                 ORDER BY sub.name ASC",
+                array_merge([$unitId], $synParams)
+            );
+            foreach ($synSubs as $ss) {
+                $matchedLabels[] = $ss['name'];
+            }
+        }
+        $matchedLabels = array_values(array_unique($matchedLabels));
 
         $pass = 0;
-        if (!empty($matchedSubjects) && $tot > 0) {
-            $inSubIds = implode(',', array_map('intval', array_column($matchedSubjects, 'id')));
+        if ($tot > 0) {
             $passRow = Database::fetch(
                 "SELECT COUNT(*) as cnt
                  FROM (
                      SELECT sg.student_id
                      FROM student_grades sg
                      JOIN students s ON sg.student_id = s.id AND s.unit_id = ? AND s.status = 'Aktif'
-                     WHERE sg.academic_year_id = ? AND sg.subject_id IN ({$inSubIds})
+                     JOIN subjects sub ON sg.subject_id = sub.id AND sub.unit_id = ?
+                     LEFT JOIN teacher_subjects ts
+                       ON ts.subject_id = sg.subject_id AND ts.class_id = sg.class_id AND ts.academic_year_id = sg.academic_year_id
+                     WHERE sg.academic_year_id = ?
+                       AND (
+                           UPPER(TRIM(COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category, ''))) = ?
+                           OR {$synCond}
+                       )
                      GROUP BY sg.student_id
                      HAVING AVG(sg.score) >= ?
                  ) t",
-                [$unitId, $taId, $kkm]
+                array_merge([$unitId, $unitId, $taId, $cat], $synParams, [$kkm])
             );
             $pass = (int)($passRow['cnt'] ?? 0);
         }
@@ -1189,7 +1237,7 @@ class DeputiController extends Controller {
             'pct'              => $pct,
             'is_target'        => $pct >= $targetPct,
             'source'           => 'Nilai Bulanan Mapel',
-            'matched_subjects' => array_column($matchedSubjects, 'name')
+            'matched_subjects' => $matchedLabels
         ];
     }
 
@@ -1226,6 +1274,15 @@ class DeputiController extends Controller {
                          WHERE unit_id = ? AND UPPER(TRIM(COALESCE(deputi_kpi_category, ''))) = ?",
                         [$kpiCategory, $unitId, $oldCat]
                     );
+                    MasterController::ensureTeacherSubjectKpiColumn();
+                    Database::execute(
+                        "UPDATE teacher_subjects ts
+                         JOIN subjects s ON ts.subject_id = s.id
+                         SET ts.deputi_kpi_category = ?
+                         WHERE s.unit_id = ? AND ts.academic_year_id = ?
+                           AND UPPER(TRIM(COALESCE(ts.deputi_kpi_category, ''))) = ?",
+                        [$kpiCategory, $unitId, $taId, $oldCat]
+                    );
                 } catch (\Throwable $eRen) {
                     // Abaikan
                 }
@@ -1239,15 +1296,18 @@ class DeputiController extends Controller {
             );
         }
 
-        // Sinkronkan KKM pada seluruh nilai bulanan (termasuk bulan sebelumnya) yang mapelnya terhubung ke KPI ini
+        // Sinkronkan KKM pada seluruh nilai bulanan (memperhitungkan override per kelas di teacher_subjects)
         try {
+            MasterController::ensureTeacherSubjectKpiColumn();
             Database::execute(
                 "UPDATE student_grades sg
                  JOIN subjects s ON sg.subject_id = s.id
+                 LEFT JOIN teacher_subjects ts
+                   ON ts.subject_id = sg.subject_id AND ts.class_id = sg.class_id AND ts.academic_year_id = sg.academic_year_id
                  SET sg.kkm = ?
                  WHERE s.unit_id = ?
                    AND sg.academic_year_id = ?
-                   AND UPPER(TRIM(COALESCE(s.deputi_kpi_category, ''))) = ?",
+                   AND UPPER(TRIM(COALESCE(NULLIF(ts.deputi_kpi_category, ''), s.deputi_kpi_category, ''))) = ?",
                 [$kkmScore, $unitId, $taId, $kpiCategory]
             );
         } catch (\Throwable $eSync) {

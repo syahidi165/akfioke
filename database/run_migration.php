@@ -323,4 +323,12 @@ try {
     echo "[SKIP] Migrasi tahfidz_halaqah.class_id: " . $e->getMessage() . "\n";
 }
 
+// 23. Migrasi teacher_subjects.deputi_kpi_category (Override KPI Deputi per Kelas)
+try {
+    require_once __DIR__ . '/migrate_teacher_subjects_kpi.php';
+    echo "[OK] Migrasi teacher_subjects.deputi_kpi_category selesai.\n";
+} catch (\Throwable $e) {
+    echo "[SKIP] Migrasi teacher_subjects.deputi_kpi_category: " . $e->getMessage() . "\n";
+}
+
 echo "=== MIGRASI SELESAI DENGAN SUKSES! ===\n";

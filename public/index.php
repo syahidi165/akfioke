@@ -150,6 +150,7 @@ Router::post('/subjects/api/assign', [MasterController::class, 'apiAssignTeacher
 Router::post('/subjects/api/unassign', [MasterController::class, 'apiUnassignTeacherSubject']);
 Router::post('/subjects/api/assign-bulk', [MasterController::class, 'apiAssignBulkTeacherSubject']);
 Router::post('/subjects/api/update-kpi', [MasterController::class, 'apiUpdateSubjectKpi']);
+Router::post('/subjects/api/update-assignment-kpi', [MasterController::class, 'apiUpdateAssignmentKpi']);
 Router::get('/users/school-accounts', [MasterController::class, 'schoolAccounts']);
 Router::post('/users/school-accounts/save', [MasterController::class, 'saveSchoolAccount']);
 Router::post('/users/school-accounts/create', [MasterController::class, 'createSchoolAccount']);
