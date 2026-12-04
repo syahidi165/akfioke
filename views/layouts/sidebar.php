@@ -684,6 +684,14 @@ if (!function_exists('isNavActive')) {
                     <span class="nav-text">Ledger & Rapor Kelas</span>
                 </a>
             </div>
+            <?php if (\App\Controllers\MasterController::isTahtaWrittenExamEnabled((int)\Core\Auth::unitId())): ?>
+                <div class="nav-item">
+                    <a href="<?= $baseUrl ?>/nilai/bulanan" class="nav-link <?= isNavActive('/nilai/bulanan', $currentPath) ?>">
+                        <i class="fa-solid fa-pen-to-square"></i>
+                        <span class="nav-text">Ujian Tertulis TAHTA</span>
+                    </a>
+                </div>
+            <?php endif; ?>
             <div class="nav-item">
                 <a href="<?= $baseUrl ?>/attendance/students" class="nav-link <?= isNavActive('/attendance/students', $currentPath) ?>">
                     <i class="fa-solid fa-user-check"></i>

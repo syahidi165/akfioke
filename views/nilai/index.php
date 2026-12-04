@@ -38,6 +38,33 @@ $rataKelas = $sudahDiisi > 0 ? round($totalNilaiSum / $sudahDiisi, 1) : 0;
     </div>
 </div>
 
+<?php if (!empty($isSelectedTahta)): ?>
+    <?php if (!empty($tahtaWrittenEnabled) && in_array($activeRole ?? '', ['walas', 'guru_tk', 'waka_kurikulum', 'kepala_sekolah'], true)): ?>
+        <div class="alert" style="margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px 18px; border-radius: 8px; background: #f0fdfa; border: 1px solid #99f6e4; color: #115e59;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <i class="fa-solid fa-file-pen" style="font-size: 1.2rem; color: #0d9488;"></i>
+                <div>
+                    <strong>Mode Ujian Tertulis TAHTA (Wali Kelas):</strong> Nilai yang Anda input di sini akan tampil sebagai kolom terpisah <strong>TAHTA (Ujian Tertulis)</strong> di Ledger &amp; Rapor, berdampingan dengan nilai praktik <strong>Tahfidz &amp; Tahsin (Halaqah)</strong>.
+                </div>
+            </div>
+        </div>
+    <?php else: ?>
+        <div class="alert" style="margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px 18px; border-radius: 8px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <i class="fa-solid fa-circle-info" style="font-size: 1.2rem; color: #d97706;"></i>
+                <div>
+                    <strong>Penilaian Halaqah Tahfidz &amp; Tahsin:</strong> Untuk setoran hafalan (baris) dan nilai tahsin santri, silakan input di menu <strong>Setoran Hafalan &amp; Tahsin</strong> agar otomatis masuk ke Ledger &amp; Rapor secara terpisah.
+                </div>
+            </div>
+            <?php if (Auth::hasAnyRole(['guru_tahfidz', 'koor_tahfidz'])): ?>
+                <a href="<?= $baseUrl ?>/tahfidz/setoran-siswa" class="btn btn-sm btn-primary">
+                    <i class="fa-solid fa-book-quran"></i> Buka Setoran Halaqah
+                </a>
+            <?php endif; ?>
+        </div>
+    <?php endif; ?>
+<?php endif; ?>
+
 <?php if (empty($classes) || empty($subjects)): ?>
     <div class="alert alert-warning" style="margin-bottom: 24px; display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-radius: 8px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e;">
         <i class="fa-solid fa-circle-exclamation" style="font-size: 1.25rem; color: #d97706;"></i>

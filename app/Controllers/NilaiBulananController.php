@@ -14,13 +14,40 @@ class NilaiBulananController extends Controller {
     // --- 1. INPUT NILAI BULANAN MAPEL ---
     // --- 1. INPUT NILAI BULANAN MAPEL ---
     public function index(): void {
-        $this->requireRole(['guru_mapel', 'guru_mapel_kbtk', 'guru_tahfidz', 'guru_tahta', 'guru_tk', 'guru_diniyah', 'waka_kurikulum', 'kepala_sekolah']);
+        $this->requireRole(['walas', 'guru_mapel', 'guru_mapel_kbtk', 'guru_tahfidz', 'guru_tahta', 'guru_tk', 'guru_diniyah', 'waka_kurikulum', 'kepala_sekolah']);
         $unitId = Auth::unitId();
         $taId = Auth::academicYearId();
+        $activeRole = Auth::activeRoleName();
         $isExecutive = Auth::hasAnyRole(['waka_kurikulum', 'kepala_sekolah', 'deputi_pendidikan', 'operator_yayasan']);
+        $tahtaWrittenEnabled = MasterController::isTahtaWrittenExamEnabled((int)$unitId);
 
-        if (!$isExecutive) {
-            // Guru Mapel / Guru Diniyah / Guru Tahfidz isolation: hanya kelas & mapel yang diajarkan pada unit & TA aktif
+        if (!$isExecutive && $activeRole === 'walas') {
+            if (!$tahtaWrittenEnabled) {
+                $this->setFlash('warning', 'Fitur input nilai Ujian Tertulis TAHTA oleh Wali Kelas sedang dinonaktifkan oleh Operator Sekolah.');
+                $this->redirect(Auth::baseUrl() . '/nilai/ledger');
+                return;
+            }
+            $classes = Auth::walasClasses($unitId, $taId);
+            $allowedClassIds = array_column($classes, 'id');
+            $reqClassId = (int)($_GET['class_id'] ?? 0);
+            $selectedClassId = ($reqClassId > 0 && in_array($reqClassId, $allowedClassIds, true))
+                ? $reqClassId
+                : (int)($classes[0]['id'] ?? 0);
+
+            $subjects = Database::fetchAll(
+                "SELECT * FROM subjects
+                 WHERE unit_id = ?
+                   AND (UPPER(name) LIKE '%TAHTA%' OR UPPER(code) LIKE '%TAHTA%' OR (UPPER(name) LIKE '%TAHFIDZ%' AND UPPER(name) LIKE '%TAHSIN%'))
+                 ORDER BY name ASC",
+                [$unitId]
+            );
+            $allowedSubjectIds = array_column($subjects, 'id');
+            $reqSubjectId = (int)($_GET['subject_id'] ?? 0);
+            $selectedSubjectId = ($reqSubjectId > 0 && in_array($reqSubjectId, $allowedSubjectIds, true))
+                ? $reqSubjectId
+                : (int)($subjects[0]['id'] ?? 0);
+        } elseif (!$isExecutive) {
+            // Guru Mapel / Guru Diniyah / Guru Tahfidz / Guru KB-TK isolation
             $empId = (int)(Auth::employeeId() ?? 0);
 
             $classes = Database::fetchAll(
@@ -31,6 +58,16 @@ class NilaiBulananController extends Controller {
                  ORDER BY c.name ASC",
                 [$empId, $taId, $unitId]
             );
+
+            if ($activeRole === 'guru_tk' && $tahtaWrittenEnabled) {
+                $walasCls = Auth::walasClasses($unitId, $taId);
+                $seenCid = array_flip(array_map('intval', array_column($classes, 'id')));
+                foreach ($walasCls as $wc) {
+                    if (!isset($seenCid[(int)$wc['id']])) {
+                        $classes[] = $wc;
+                    }
+                }
+            }
 
             $allowedClassIds = array_column($classes, 'id');
             $reqClassId = (int)($_GET['class_id'] ?? 0);
@@ -50,6 +87,21 @@ class NilaiBulananController extends Controller {
                      ORDER BY s.name ASC",
                     [$empId, $selectedClassId, $taId]
                 );
+                if ($activeRole === 'guru_tk' && $tahtaWrittenEnabled && Auth::isWalasOfClass($selectedClassId, $taId)) {
+                    $tahtaSubs = Database::fetchAll(
+                        "SELECT * FROM subjects
+                         WHERE unit_id = ?
+                           AND (UPPER(name) LIKE '%TAHTA%' OR UPPER(code) LIKE '%TAHTA%' OR (UPPER(name) LIKE '%TAHFIDZ%' AND UPPER(name) LIKE '%TAHSIN%'))
+                         ORDER BY name ASC",
+                        [$unitId]
+                    );
+                    $seenSid = array_flip(array_map('intval', array_column($subjects, 'id')));
+                    foreach ($tahtaSubs as $tsSub) {
+                        if (!isset($seenSid[(int)$tsSub['id']])) {
+                            $subjects[] = $tsSub;
+                        }
+                    }
+                }
             }
 
             $allowedSubjectIds = array_column($subjects, 'id');
@@ -127,20 +179,33 @@ class NilaiBulananController extends Controller {
             }
         }
 
+        $selectedSubRow = null;
+        foreach ($subjects as $sr) {
+            if ((int)$sr['id'] === (int)$selectedSubjectId) {
+                $selectedSubRow = $sr;
+                break;
+            }
+        }
+        $selSubTxt = $selectedSubRow ? strtoupper(trim(($selectedSubRow['name'] ?? '') . ' ' . ($selectedSubRow['code'] ?? ''))) : '';
+        $isSelectedTahta = ($selSubTxt !== '') && (str_contains($selSubTxt, 'TAHTA') || (str_contains($selSubTxt, 'TAHFIDZ') && str_contains($selSubTxt, 'TAHSIN')));
+
         $this->view('nilai/index', [
-            'pageTitle'         => 'Input Nilai Akademik Bulanan Siswa',
-            'classes'           => $classes,
-            'subjects'          => $subjects,
-            'selectedClassId'   => $selectedClassId,
-            'selectedSubjectId' => $selectedSubjectId,
-            'selectedMonth'     => $selectedMonth,
-            'students'          => $students,
-            'monthStatus'       => $monthStatus,
-            'isExecutive'       => $isExecutive,
-            'kpiStandard'       => $kpiStandard,
-            'tahfidzTahsinInfo' => $tahfidzTahsinInfo,
-            'isKkmLocked'       => $isKkmLocked,
-            'effectiveKkm'      => $effectiveKkm
+            'pageTitle'           => 'Input Nilai Akademik Bulanan Siswa',
+            'classes'             => $classes,
+            'subjects'            => $subjects,
+            'selectedClassId'     => $selectedClassId,
+            'selectedSubjectId'   => $selectedSubjectId,
+            'selectedMonth'       => $selectedMonth,
+            'students'            => $students,
+            'monthStatus'         => $monthStatus,
+            'isExecutive'         => $isExecutive,
+            'kpiStandard'         => $kpiStandard,
+            'tahfidzTahsinInfo'   => $tahfidzTahsinInfo,
+            'isKkmLocked'         => $isKkmLocked,
+            'effectiveKkm'        => $effectiveKkm,
+            'tahtaWrittenEnabled' => $tahtaWrittenEnabled,
+            'isSelectedTahta'     => $isSelectedTahta,
+            'activeRole'          => $activeRole
         ]);
     }
 
@@ -366,15 +431,17 @@ class NilaiBulananController extends Controller {
     }
 
     public function saveGrades(): void {
-        $this->requireRole(['guru_mapel', 'guru_mapel_kbtk', 'guru_tahfidz', 'guru_tahta', 'guru_tk', 'guru_diniyah', 'waka_kurikulum']);
+        $this->requireRole(['walas', 'guru_mapel', 'guru_mapel_kbtk', 'guru_tahfidz', 'guru_tahta', 'guru_tk', 'guru_diniyah', 'waka_kurikulum']);
         $classId = (int)($_POST['class_id'] ?? 0);
         $subjectId = (int)($_POST['subject_id'] ?? 0);
         $monthNum = (int)($_POST['month_num'] ?? date('n'));
         $kkm = (float)($_POST['kkm'] ?? 75.0);
         $scores = $_POST['score'] ?? [];
 
+        $unitId = (int)Auth::unitId();
         $taId = Auth::academicYearId();
         $userId = Auth::id();
+        $activeRole = Auth::activeRoleName();
         $isExecutive = Auth::hasAnyRole(['waka_kurikulum', 'kepala_sekolah', 'deputi_pendidikan', 'operator_yayasan']);
 
         $kpiStandard = self::resolveSubjectKpiKkm($subjectId, $taId, $classId);
@@ -382,19 +449,28 @@ class NilaiBulananController extends Controller {
             $kkm = (float)$kpiStandard['kkm_score'];
         }
 
-        // Validasi hak mengajar guru mapel
+        // Validasi hak mengajar guru mapel / Ujian Tertulis TAHTA oleh Wali Kelas
         if (!$isExecutive) {
             $empId = (int)(Auth::employeeId() ?? 0);
+            $subCheck = Database::fetch("SELECT name, code FROM subjects WHERE id = ? AND unit_id = ?", [$subjectId, $unitId]);
+            $subCheckTxt = $subCheck ? strtoupper(trim(($subCheck['name'] ?? '') . ' ' . ($subCheck['code'] ?? ''))) : '';
+            $isTahtaSub = str_contains($subCheckTxt, 'TAHTA') || (str_contains($subCheckTxt, 'TAHFIDZ') && str_contains($subCheckTxt, 'TAHSIN'));
+            $canWalasTahta = in_array($activeRole, ['walas', 'guru_tk'], true)
+                && $isTahtaSub
+                && MasterController::isTahtaWrittenExamEnabled($unitId)
+                && Auth::isWalasOfClass($classId, $taId);
 
-            $isAssigned = Database::fetch(
-                "SELECT id FROM teacher_subjects WHERE employee_id = ? AND subject_id = ? AND class_id = ? AND academic_year_id = ?",
-                [$empId, $subjectId, $classId, $taId]
-            );
+            if (!$canWalasTahta) {
+                $isAssigned = Database::fetch(
+                    "SELECT id FROM teacher_subjects WHERE employee_id = ? AND subject_id = ? AND class_id = ? AND academic_year_id = ?",
+                    [$empId, $subjectId, $classId, $taId]
+                );
 
-            if (!$isAssigned) {
-                $this->setFlash('danger', 'Akses Ditolak: Anda tidak ditugaskan mengajar mata pelajaran ini pada kelas tersebut.');
-                $this->redirect(Auth::baseUrl() . "/nilai/bulanan");
-                return;
+                if (!$isAssigned) {
+                    $this->setFlash('danger', 'Akses Ditolak: Anda tidak ditugaskan mengajar mata pelajaran ini pada kelas tersebut.');
+                    $this->redirect(Auth::baseUrl() . "/nilai/bulanan");
+                    return;
+                }
             }
         }
 
@@ -1062,7 +1138,8 @@ class NilaiBulananController extends Controller {
         if ($classId > 0) {
             MasterController::ensureTeacherSubjectKpiColumn();
             $clsRows = Database::fetchAll(
-                "SELECT ts.deputi_kpi_category, ts.deputi_kpi_tahsin_category
+                "SELECT COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category) AS eff_tahfidz_kpi,
+                        COALESCE(NULLIF(ts.deputi_kpi_tahsin_category, ''), sub.deputi_kpi_tahsin_category) AS eff_tahsin_kpi
                  FROM teacher_subjects ts
                  JOIN subjects sub ON ts.subject_id = sub.id
                  WHERE ts.class_id = ? AND ts.academic_year_id = ?
@@ -1070,12 +1147,29 @@ class NilaiBulananController extends Controller {
                 [$classId, $taId]
             );
             foreach ($clsRows as $cr) {
-                if (!$foundTahfidz && !empty($cr['deputi_kpi_category'])) {
-                    $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$unitId, $taId, $cr['deputi_kpi_category']]);
+                if (!$foundTahfidz && !empty($cr['eff_tahfidz_kpi'])) {
+                    $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$unitId, $taId, $cr['eff_tahfidz_kpi']]);
                     if ($sRow) { $tahfidzKkm = (float)$sRow['kkm_score']; $foundTahfidz = true; }
                 }
-                if (!$foundTahsin && !empty($cr['deputi_kpi_tahsin_category'])) {
-                    $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$unitId, $taId, $cr['deputi_kpi_tahsin_category']]);
+                if (!$foundTahsin && !empty($cr['eff_tahsin_kpi'])) {
+                    $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$unitId, $taId, $cr['eff_tahsin_kpi']]);
+                    if ($sRow) { $tahsinKkm = (float)$sRow['kkm_score']; $foundTahsin = true; }
+                }
+            }
+        }
+
+        if (!$foundTahfidz || !$foundTahsin) {
+            $subDef = Database::fetch(
+                "SELECT deputi_kpi_category, deputi_kpi_tahsin_category FROM subjects WHERE unit_id = ? AND (UPPER(name) LIKE '%TAHTA%' OR UPPER(code) LIKE '%TAHTA%') LIMIT 1",
+                [$unitId]
+            );
+            if ($subDef) {
+                if (!$foundTahfidz && !empty($subDef['deputi_kpi_category'])) {
+                    $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$unitId, $taId, $subDef['deputi_kpi_category']]);
+                    if ($sRow) { $tahfidzKkm = (float)$sRow['kkm_score']; $foundTahfidz = true; }
+                }
+                if (!$foundTahsin && !empty($subDef['deputi_kpi_tahsin_category'])) {
+                    $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$unitId, $taId, $subDef['deputi_kpi_tahsin_category']]);
                     if ($sRow) { $tahsinKkm = (float)$sRow['kkm_score']; $foundTahsin = true; }
                 }
             }
@@ -1117,10 +1211,16 @@ class NilaiBulananController extends Controller {
         $hasTahsin = false;
         $filtered = [];
 
+        $tahtaWrittenEnabled = MasterController::isTahtaWrittenExamEnabled($unitId);
+
         foreach ($grades as $g) {
             $text = strtoupper(trim(($g['subject_name'] ?? '') . ' ' . ($g['subject_code'] ?? '')));
             $isCombinedTahta = str_contains($text, 'TAHTA') || (str_contains($text, 'TAHFIDZ') && str_contains($text, 'TAHSIN'));
             if ($isCombinedTahta) {
+                if ($tahtaWrittenEnabled && $g['score'] !== null && $g['score'] !== '') {
+                    $g['subject_name'] = ($g['subject_name'] ?? 'TAHTA') . ' (Ujian Tertulis)';
+                    $filtered[] = $g;
+                }
                 continue;
             }
             if (str_contains($text, 'TAHFIDZ')) {
@@ -1201,6 +1301,8 @@ class NilaiBulananController extends Controller {
             }
         }
 
+        $tahtaWrittenEnabled = MasterController::isTahtaWrittenExamEnabled($unitId);
+
         $subjects = [];
         $tahfidzSubjectId = null;
         $tahsinSubjectId = null;
@@ -1209,8 +1311,15 @@ class NilaiBulananController extends Controller {
             $text = strtoupper(trim(($sub['name'] ?? '') . ' ' . ($sub['code'] ?? '')));
             $isCombinedTahta = str_contains($text, 'TAHTA') || (str_contains($text, 'TAHFIDZ') && str_contains($text, 'TAHSIN'));
 
-            if ($isCombinedTahta && $hasAnyHalaqah && empty($subjectsWithManualGrades[$sid])) {
-                continue;
+            if ($isCombinedTahta) {
+                if ($tahtaWrittenEnabled && !empty($subjectsWithManualGrades[$sid])) {
+                    $sub['name'] = ($sub['name'] ?? 'TAHTA') . ' (Ujian Tertulis)';
+                    $sub['code'] = ($sub['code'] ?? 'TAHTA') . '-T';
+                } elseif ($hasAnyHalaqah && empty($subjectsWithManualGrades[$sid])) {
+                    continue;
+                } elseif (!$tahtaWrittenEnabled && $hasAnyHalaqah) {
+                    continue;
+                }
             }
 
             if (str_contains($text, 'TAHFIDZ') && !str_contains($text, 'TAHSIN') && $tahfidzSubjectId === null) {

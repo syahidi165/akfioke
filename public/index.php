@@ -152,6 +152,7 @@ Router::post('/subjects/api/unassign', [MasterController::class, 'apiUnassignTea
 Router::post('/subjects/api/assign-bulk', [MasterController::class, 'apiAssignBulkTeacherSubject']);
 Router::post('/subjects/api/update-kpi', [MasterController::class, 'apiUpdateSubjectKpi']);
 Router::post('/subjects/api/update-assignment-kpi', [MasterController::class, 'apiUpdateAssignmentKpi']);
+Router::post('/subjects/api/toggle-tahta-written', [MasterController::class, 'apiToggleTahtaWrittenExam']);
 Router::get('/users/school-accounts', [MasterController::class, 'schoolAccounts']);
 Router::post('/users/school-accounts/save', [MasterController::class, 'saveSchoolAccount']);
 Router::post('/users/school-accounts/create', [MasterController::class, 'createSchoolAccount']);

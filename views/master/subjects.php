@@ -533,11 +533,18 @@ foreach ($assignments as $asg) {
 <!-- SECTION 1: PENUGASAN GURU KE MAPEL & KELAS -->
 <div id="sectionAssign">
     <?php if ($canEdit): ?>
-    <div class="pos-toolbar">
+    <div class="pos-toolbar" style="justify-content: space-between; flex-wrap: wrap; gap: 10px;">
         <div style="font-size: 0.84rem; color: var(--text-muted, #64748b);">
             <i class="fa-solid fa-wand-magic-sparkles" style="color: #0d9488;"></i>
             Tarik <strong>Guru</strong> atau <strong>Mapel</strong> dari panel kiri ke kartu kelas di kanan, atau klik guru untuk memakai <strong>Mode Kuas</strong>. Perubahan tersimpan otomatis.
         </div>
+        <?php if (Auth::hasRole('operator_sekolah')): ?>
+            <label style="display: inline-flex; align-items: center; gap: 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 0.82rem; font-weight: 600; color: #0f172a; margin: 0;" title="Aktifkan jika Wali Kelas di unit ini menginput nilai Ujian Tertulis TAHTA secara terpisah di /nilai/bulanan">
+                <input type="checkbox" id="toggleTahtaWrittenCb" <?= !empty($tahtaWrittenEnabled) ? 'checked' : '' ?> onchange="toggleTahtaWrittenExam(this.checked)" style="accent-color: #0d9488; width: 16px; height: 16px;">
+                <span>Ujian Tertulis TAHTA (Walas)</span>
+                <span id="toggleTahtaWrittenBadge" class="badge <?= !empty($tahtaWrittenEnabled) ? 'badge-success' : 'badge-secondary' ?>" style="font-size: 10px;"><?= !empty($tahtaWrittenEnabled) ? 'AKTIF' : 'NONAKTIF' ?></span>
+            </label>
+        <?php endif; ?>
     </div>
 
     <!-- Banner Mode Kuas / Stempel -->
@@ -1531,6 +1538,14 @@ function renderClassicMasterTable() {
                 kpiBadge = `<span class="badge" style="background:#fffbeb; color:#b45309; font-size:10px; margin-top:3px; display:inline-block;"><i class="fa-solid fa-triangle-exclamation"></i> ${esc(sub.deputi_kpi_category)} (Standar Belum Diset)</span>`;
             }
         }
+        if (sub.deputi_kpi_tahsin_category) {
+            const stdT = kpiMap[sub.deputi_kpi_tahsin_category];
+            if (stdT) {
+                kpiBadge += ` <span class="badge" style="background:#f0fdfa; color:#0f766e; font-size:11px; margin-top:3px; display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:6px; border:1px solid #99f6e4;"><i class="fa-solid fa-bullseye"></i> Tahsin: ${esc(sub.deputi_kpi_tahsin_category)} <span style="font-weight:500; font-size:10px;">(KKM: ${parseInt(stdT.kkm_score, 10)})</span></span>`;
+            } else {
+                kpiBadge += ` <span class="badge" style="background:#fffbeb; color:#b45309; font-size:10px; margin-top:3px; display:inline-block;"><i class="fa-solid fa-triangle-exclamation"></i> Tahsin: ${esc(sub.deputi_kpi_tahsin_category)}</span>`;
+            }
+        }
         const editBtn = POS_DATA.canEdit
             ? `<div style="display:inline-flex; gap:4px;">
                 <button type="button" class="btn btn-outline btn-sm" onclick='editSubject(${JSON.stringify(sub)})'><i class="fa-solid fa-pen-to-square"></i> Edit</button>
@@ -2313,7 +2328,33 @@ async function onDropSubjectToKpi(e, kpiCategory, el) {
     e.preventDefault();
     el.classList.remove('drop-over');
     if (!dragPayload || dragPayload.kind !== 'kpi_subject') return;
-    await updateSubjectKpi(dragPayload.id, kpiCategory);
+    const sub = POS_DATA.subjects.find(s => Number(s.id) === Number(dragPayload.id));
+    let slot = 'default';
+    if (sub) {
+        const sTxt = ((sub.name || '') + ' ' + (sub.code || '')).toUpperCase();
+        const isTahtaSub = sTxt.includes('TAHTA') || (sTxt.includes('TAHFIDZ') && sTxt.includes('TAHSIN'));
+        const kUp = String(kpiCategory || '').toUpperCase();
+        if (isTahtaSub && (kUp.includes('TAHSIN') || kUp.includes('TAJWID') || kUp.includes('TILAWAH')) && !kUp.includes('TAHFIDZ') && !kUp.includes('TAHFIZH')) {
+            slot = 'tahsin';
+        }
+    }
+    await updateSubjectKpi(dragPayload.id, kpiCategory, slot);
+}
+
+async function toggleTahtaWrittenExam(enabled) {
+    try {
+        const res = await postApi('/subjects/api/toggle-tahta-written', { enabled: enabled ? 1 : 0 });
+        const badge = document.getElementById('toggleTahtaWrittenBadge');
+        if (badge) {
+            badge.textContent = res.enabled ? 'AKTIF' : 'NONAKTIF';
+            badge.className = 'badge ' + (res.enabled ? 'badge-success' : 'badge-secondary');
+        }
+        showToast(res.enabled ? 'Ujian Tertulis TAHTA (Walas) DIAKTIFKAN.' : 'Ujian Tertulis TAHTA (Walas) DINONAKTIFKAN.');
+    } catch (err) {
+        const cb = document.getElementById('toggleTahtaWrittenCb');
+        if (cb) cb.checked = !enabled;
+        showToast(err.message, null, true);
+    }
 }
 
 async function updateSubjectKpi(subjectId, newKpiCategory, kpiSlot = 'default', isUndo = false) {

@@ -2101,6 +2101,18 @@ class TahfidzController extends Controller {
                 }
             }
 
+            // Rekalkulasi ulang nilai Tahfidz (Rumus A) untuk seluruh setoran santri unit & TA aktif agar selalu sinkron dengan target/bulan efektif terbaru
+            $existingStudentMonths = Database::fetchAll(
+                "SELECT DISTINCT ss.student_id, ss.month_num
+                 FROM tahfidz_setoran_siswa ss
+                 JOIN students s ON ss.student_id = s.id
+                 WHERE s.unit_id = ? AND ss.academic_year_id = ?",
+                [$unitId, $taId]
+            );
+            foreach ($existingStudentMonths as $esm) {
+                self::recalculateStudentMonthlyTahfidzScores((int)$esm['student_id'], $unitId, (int)$taId, (int)$esm['month_num']);
+            }
+
             AuditLog::log('UPDATE_TAHFIDZ_TARGET_SISWA', 'tahfidz_targets', $unitId, null, [
                 'unit_id' => $unitId, 'ta_id' => $taId, 'grades_count' => count($grades)
             ]);

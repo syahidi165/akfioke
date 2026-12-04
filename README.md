@@ -1,7 +1,7 @@
 # MASEKO / AKFIOKE — Sistem Manajemen Sekolah Terpadu & Penilaian Kinerja (AKFI)
 ### Yayasan Islam Al Kahfi Batam
 
-> *Terakhir diperbarui: 04 Desember 2026 (Sinkronisasi codebase hingga Penyelarasan Mode Manual & Label `Tahfidz / TAHTA` `/subjects`, 2 Dropdown KPI Khusus `TAHTA` Tahfidz + Tahsin per Kelas `/subjects` & Evaluasi KPI Deputi/Rapor per Kelas, Grafik Radar Polygon Dinamis Profil Siswa `/students/profile/:id`, Blok Menu & Hak Akses Wali Kelas `GURU KB/TK` `guru_tk`, Perbaikan Auto-Tarik Multi-Halaqah `TAHTA`, Prioritas Template AKFI `GURU_TK`, Auto-Konversi Baris Tahfidz Rumus A Terkunci & Koleksi Otomatis Halaqah ke Ledger/Rapor)*
+> *Terakhir diperbarui: 05 Desember 2026 (Sinkronisasi codebase hingga Toggle Enable/Disable Ujian Tertulis TAHTA oleh Wali Kelas & Perbaikan 7 Temuan Alur TAHTA, Penyelarasan Mode Manual & 2 KPI TAHTA di Kanban `/subjects`, Grafik Radar Polygon Profil Siswa `/students/profile/:id`, Blok Menu & Hak Akses Wali Kelas `GURU KB/TK` `guru_tk`, Auto-Konversi Baris Tahfidz Rumus A Terkunci & Koleksi Otomatis Halaqah ke Ledger/Rapor)*
 
 Aplikasi web enterprise yang dikembangkan khusus untuk **Yayasan Islam Al Kahfi Batam** menggunakan **PHP 8.x Native + MariaDB/MySQL**, dirancang responsif dengan orientasi **Sidebar**, dukungan **Progressive Web App (PWA)**, multi-role switcher, **Delegasi Izin Switch Akun**, filter **Tahun Ajaran & Semester (Opsi B: 1 TA = 2 Semester Juli–Juni)** global, penyimpanan multi-tier (**Hot & Cold Storage NAS**), serta berjalan secara **offline-ready** tanpa ketergantungan CDN eksternal.
 
@@ -278,6 +278,7 @@ akfioke/
 │   ├── migrate_tahfidz_effective_months.php # Migrasi kolom effective_months pada tahfidz_targets (default 10 bulan)
 │   ├── migrate_teacher_subjects_kpi.php     # Migrasi kolom override deputi_kpi_category per kelas pada teacher_subjects
 │   ├── migrate_teacher_subjects_tahsin_kpi.php # Migrasi kolom deputi_kpi_tahsin_category (KPI Tahsin per kelas pada TAHTA)
+│   ├── migrate_units_tahta_written_exam.php # Migrasi kolom tahta_written_exam_enabled pada tabel units (default 0)
 │   ├── migrate_user_switch_permissions.php # Migrasi tabel izin delegasi switch akun
 │   └── ...                                 # Skrip migrasi & utilitas pendukung lainnya
 ├── public/

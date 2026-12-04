@@ -1072,10 +1072,6 @@ class DeputiController extends Controller {
                            SELECT 1 FROM tahfidz_exams te
                            WHERE te.student_id = s.id AND te.academic_year_id = ? AND (te.status = 'Lulus' OR te.score >= ?)
                        )
-                       OR EXISTS (
-                           SELECT 1 FROM tahfidz_setoran_siswa tss
-                           WHERE tss.student_id = s.id AND tss.academic_year_id = ? AND tss.is_completed = 1
-                       )
                        OR (
                            SELECT AVG(tss2.tahfidz_score) FROM tahfidz_setoran_siswa tss2
                            WHERE tss2.student_id = s.id AND tss2.academic_year_id = ? AND tss2.tahfidz_score IS NOT NULL
@@ -1091,7 +1087,7 @@ class DeputiController extends Controller {
                            ) gtf WHERE gtf.student_id = s.id AND gtf.avg_sc >= ?
                        )
                    )",
-                array_merge([$unitId], $classFilterParams, [$taId, $kkm, $taId, $taId, $kkm, $taId, $unitId, $cat, $kkm])
+                array_merge([$unitId], $classFilterParams, [$taId, $kkm, $taId, $kkm, $taId, $unitId, $cat, $kkm])
             );
             $pass = (int)($passRow['cnt'] ?? 0);
             $pct = $tot > 0 ? round(($pass / $tot) * 100, 2) : 0.0;
@@ -1332,18 +1328,31 @@ class DeputiController extends Controller {
             );
             if ($oldCat !== '' && $oldCat !== $kpiCategory) {
                 try {
+                    MasterController::ensureTeacherSubjectKpiColumn();
                     Database::execute(
                         "UPDATE subjects SET deputi_kpi_category = ?, updated_at = NOW()
                          WHERE unit_id = ? AND UPPER(TRIM(COALESCE(deputi_kpi_category, ''))) = ?",
                         [$kpiCategory, $unitId, $oldCat]
                     );
-                    MasterController::ensureTeacherSubjectKpiColumn();
+                    Database::execute(
+                        "UPDATE subjects SET deputi_kpi_tahsin_category = ?, updated_at = NOW()
+                         WHERE unit_id = ? AND UPPER(TRIM(COALESCE(deputi_kpi_tahsin_category, ''))) = ?",
+                        [$kpiCategory, $unitId, $oldCat]
+                    );
                     Database::execute(
                         "UPDATE teacher_subjects ts
                          JOIN subjects s ON ts.subject_id = s.id
                          SET ts.deputi_kpi_category = ?
                          WHERE s.unit_id = ? AND ts.academic_year_id = ?
                            AND UPPER(TRIM(COALESCE(ts.deputi_kpi_category, ''))) = ?",
+                        [$kpiCategory, $unitId, $taId, $oldCat]
+                    );
+                    Database::execute(
+                        "UPDATE teacher_subjects ts
+                         JOIN subjects s ON ts.subject_id = s.id
+                         SET ts.deputi_kpi_tahsin_category = ?
+                         WHERE s.unit_id = ? AND ts.academic_year_id = ?
+                           AND UPPER(TRIM(COALESCE(ts.deputi_kpi_tahsin_category, ''))) = ?",
                         [$kpiCategory, $unitId, $taId, $oldCat]
                     );
                 } catch (\Throwable $eRen) {

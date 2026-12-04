@@ -355,4 +355,12 @@ try {
     echo "[SKIP] Migrasi subjects.deputi_kpi_tahsin_category: " . $e->getMessage() . "\n";
 }
 
+// 27. Migrasi units.tahta_written_exam_enabled (Toggle Ujian Tertulis TAHTA oleh Wali Kelas per Unit)
+try {
+    require_once __DIR__ . '/migrate_units_tahta_written_exam.php';
+    echo "[OK] Migrasi units.tahta_written_exam_enabled selesai.\n";
+} catch (\Throwable $e) {
+    echo "[SKIP] Migrasi units.tahta_written_exam_enabled: " . $e->getMessage() . "\n";
+}
+
 echo "=== MIGRASI SELESAI DENGAN SUKSES! ===\n";

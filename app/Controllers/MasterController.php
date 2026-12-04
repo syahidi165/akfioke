@@ -4072,6 +4072,11 @@ class MasterController extends Controller {
                     'monthly_scores' => [],
                 ];
             }
+            $txt = strtoupper(trim(($gr['subject_name'] ?? '') . ' ' . ($gr['subject_code'] ?? '')));
+            $isCombinedTahtaGrade = str_contains($txt, 'TAHTA') || (str_contains($txt, 'TAHFIDZ') && str_contains($txt, 'TAHSIN'));
+            if ($isCombinedTahtaGrade && self::isTahtaWrittenExamEnabled((int)($student['unit_id'] ?? 3))) {
+                $subjectStats[$sid]['subject_name'] = $gr['subject_name'] . ' (Ujian Tertulis)';
+            }
             $scoreVal = (float)$gr['score'];
             $kkmVal = (float)($gr['kkm'] ?: 75);
             $subjectStats[$sid]['scores'][] = $scoreVal;
@@ -4116,7 +4121,8 @@ class MasterController extends Controller {
             if ($studentClassIdForKkm > 0) {
                 self::ensureTeacherSubjectKpiColumn();
                 $clsTahtaRows = Database::fetchAll(
-                    "SELECT ts.deputi_kpi_category, ts.deputi_kpi_tahsin_category
+                    "SELECT COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category) AS eff_tahfidz_kpi,
+                            COALESCE(NULLIF(ts.deputi_kpi_tahsin_category, ''), sub.deputi_kpi_tahsin_category) AS eff_tahsin_kpi
                      FROM teacher_subjects ts
                      JOIN subjects sub ON ts.subject_id = sub.id
                      WHERE ts.class_id = ? AND ts.academic_year_id = ?
@@ -4124,12 +4130,32 @@ class MasterController extends Controller {
                     [$studentClassIdForKkm, $selectedTaId]
                 );
                 foreach ($clsTahtaRows as $ctr) {
-                    if (!$foundClassTahfidz && !empty($ctr['deputi_kpi_category'])) {
-                        $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$studentUnitId, $selectedTaId, $ctr['deputi_kpi_category']]);
+                    if (!$foundClassTahfidz && !empty($ctr['eff_tahfidz_kpi'])) {
+                        $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$studentUnitId, $selectedTaId, $ctr['eff_tahfidz_kpi']]);
                         if ($sRow) { $kkmTahfidz = (float)$sRow['kkm_score']; $foundClassTahfidz = true; }
                     }
-                    if (!$foundClassTahsin && !empty($ctr['deputi_kpi_tahsin_category'])) {
-                        $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$studentUnitId, $selectedTaId, $ctr['deputi_kpi_tahsin_category']]);
+                    if (!$foundClassTahsin && !empty($ctr['eff_tahsin_kpi'])) {
+                        $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$studentUnitId, $selectedTaId, $ctr['eff_tahsin_kpi']]);
+                        if ($sRow) { $kkmTahsin = (float)$sRow['kkm_score']; $foundClassTahsin = true; }
+                    }
+                }
+            }
+
+            if (!$foundClassTahfidz || !$foundClassTahsin) {
+                $subDefaultRow = Database::fetch(
+                    "SELECT deputi_kpi_category, deputi_kpi_tahsin_category
+                     FROM subjects
+                     WHERE unit_id = ? AND (UPPER(name) LIKE '%TAHTA%' OR UPPER(code) LIKE '%TAHTA%')
+                     LIMIT 1",
+                    [$studentUnitId]
+                );
+                if ($subDefaultRow) {
+                    if (!$foundClassTahfidz && !empty($subDefaultRow['deputi_kpi_category'])) {
+                        $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$studentUnitId, $selectedTaId, $subDefaultRow['deputi_kpi_category']]);
+                        if ($sRow) { $kkmTahfidz = (float)$sRow['kkm_score']; $foundClassTahfidz = true; }
+                    }
+                    if (!$foundClassTahsin && !empty($subDefaultRow['deputi_kpi_tahsin_category'])) {
+                        $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$studentUnitId, $selectedTaId, $subDefaultRow['deputi_kpi_tahsin_category']]);
                         if ($sRow) { $kkmTahsin = (float)$sRow['kkm_score']; $foundClassTahsin = true; }
                     }
                 }
@@ -4907,6 +4933,39 @@ class MasterController extends Controller {
         }
     }
 
+    private static bool $tahtaWrittenColChecked = false;
+
+    public static function ensureTahtaWrittenExamColumn(): void {
+        if (self::$tahtaWrittenColChecked) {
+            return;
+        }
+        self::$tahtaWrittenColChecked = true;
+        try {
+            $exists = Database::fetch(
+                "SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'units' AND COLUMN_NAME = 'tahta_written_exam_enabled'"
+            );
+            if ((int)($exists['cnt'] ?? 0) === 0) {
+                Database::execute("ALTER TABLE `units` ADD COLUMN `tahta_written_exam_enabled` TINYINT(1) NOT NULL DEFAULT 0 AFTER `is_active`");
+            }
+        } catch (\Throwable $e) {
+            // Abaikan bila tanpa hak DDL
+        }
+    }
+
+    public static function isTahtaWrittenExamEnabled(int $unitId): bool {
+        if ($unitId <= 0) {
+            return false;
+        }
+        self::ensureTahtaWrittenExamColumn();
+        try {
+            $row = Database::fetch("SELECT tahta_written_exam_enabled FROM units WHERE id = ?", [$unitId]);
+            return !empty($row['tahta_written_exam_enabled']);
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
     public function subjects(): void {
         $this->requireRole(['operator_sekolah', 'operator_yayasan']);
         self::ensureUserRolesUnitColumn();
@@ -5001,17 +5060,19 @@ class MasterController extends Controller {
         }
 
         $halaqahByClass = TahfidzController::getClassHalaqahMap((int)$unitId, (int)$taId);
+        $tahtaWrittenEnabled = self::isTahtaWrittenExamEnabled((int)$unitId);
 
         $this->view('master/subjects', [
-            'pageTitle'      => 'Mata Pelajaran & Penugasan Guru Pengampu',
-            'subjects'       => $subjects,
-            'teachers'       => $teachers,
-            'classes'        => $classes,
-            'assignments'    => $assignments,
-            'unitId'         => $unitId,
-            'kpiStandards'   => $kpiStandards,
-            'scheduleCounts' => $scheduleCounts,
-            'halaqahByClass' => $halaqahByClass
+            'pageTitle'           => 'Mata Pelajaran & Penugasan Guru Pengampu',
+            'subjects'            => $subjects,
+            'teachers'            => $teachers,
+            'classes'             => $classes,
+            'assignments'         => $assignments,
+            'unitId'              => $unitId,
+            'kpiStandards'        => $kpiStandards,
+            'scheduleCounts'      => $scheduleCounts,
+            'halaqahByClass'      => $halaqahByClass,
+            'tahtaWrittenEnabled' => $tahtaWrittenEnabled
         ]);
     }
 
@@ -5713,7 +5774,7 @@ class MasterController extends Controller {
                 $this->sendJsonResponse(['ok' => false, 'message' => 'Kelas sumber atau tujuan tidak ditemukan di unit ini.'], 422);
             }
             $srcRows = Database::fetchAll(
-                "SELECT ts.employee_id, ts.subject_id, ts.deputi_kpi_category
+                "SELECT ts.employee_id, ts.subject_id, ts.deputi_kpi_category, ts.deputi_kpi_tahsin_category
                  FROM teacher_subjects ts
                  JOIN subjects s ON ts.subject_id = s.id
                  JOIN employees e ON ts.employee_id = e.id AND e.is_deleted = 0 AND e.status = 'Aktif'
@@ -5731,10 +5792,11 @@ class MasterController extends Controller {
                     }
                 }
                 $pairs[] = [
-                    'employee_id'           => (int)$sr['employee_id'],
-                    'subject_id'            => (int)$sr['subject_id'],
-                    'class_id'              => $targetClassId,
-                    'override_kpi_category' => $sr['deputi_kpi_category'] ?? null
+                    'employee_id'                  => (int)$sr['employee_id'],
+                    'subject_id'                   => (int)$sr['subject_id'],
+                    'class_id'                     => $targetClassId,
+                    'override_kpi_category'        => $sr['deputi_kpi_category'] ?? null,
+                    'override_kpi_tahsin_category' => $sr['deputi_kpi_tahsin_category'] ?? null
                 ];
             }
         } else {
@@ -5766,7 +5828,8 @@ class MasterController extends Controller {
             }
 
             $ovKpiParam = array_key_exists('override_kpi_category', $p) ? $p['override_kpi_category'] : null;
-            $syncedRows = $this->syncTahtaAssignmentForClass((int)$unitId, (int)$taId, $sub, (int)$p['class_id'], $ovKpiParam);
+            $ovKpiTahsinParam = array_key_exists('override_kpi_tahsin_category', $p) ? $p['override_kpi_tahsin_category'] : null;
+            $syncedRows = $this->syncTahtaAssignmentForClass((int)$unitId, (int)$taId, $sub, (int)$p['class_id'], $ovKpiParam, $ovKpiTahsinParam);
             if ($syncedRows !== null) {
                 foreach ($syncedRows as $srRow) {
                     $savedRows[] = $srRow;
@@ -5991,6 +6054,22 @@ class MasterController extends Controller {
             'override_kpi_category'        => $isTahsinSlot ? ($ts['deputi_kpi_category'] ?? null) : $newKpiVal,
             'override_kpi_tahsin_category' => $isTahsinSlot ? $newKpiVal : ($ts['deputi_kpi_tahsin_category'] ?? null),
             'previous_kpi'                 => $prevKpi
+        ]);
+    }
+
+    public function apiToggleTahtaWrittenExam(): void {
+        $this->requireRole(['operator_sekolah', 'operator_yayasan']);
+        self::ensureTahtaWrittenExamColumn();
+        $unitId = Auth::hasRole('operator_sekolah') ? (int)Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());
+        $enabled = !empty($_POST['enabled']) && $_POST['enabled'] !== '0' ? 1 : 0;
+
+        Database::execute("UPDATE units SET tahta_written_exam_enabled = ? WHERE id = ?", [$enabled, $unitId]);
+        AuditLog::log('TOGGLE_TAHTA_WRITTEN_EXAM', 'units', $unitId, null, ['enabled' => (bool)$enabled]);
+
+        $this->sendJsonResponse([
+            'ok'      => true,
+            'unit_id' => $unitId,
+            'enabled' => (bool)$enabled
         ]);
     }
 
