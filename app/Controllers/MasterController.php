@@ -4799,6 +4799,90 @@ class MasterController extends Controller {
         $this->redirect(Auth::baseUrl() . '/subjects');
     }
 
+    public function saveSubjectsBulk(): void {
+        $this->requireRole(['operator_sekolah', 'operator_yayasan']);
+        $unitId = Auth::hasRole('operator_sekolah') ? (int)Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());
+        $codes = $_POST['codes'] ?? [];
+        $names = $_POST['names'] ?? [];
+        $types = $_POST['types'] ?? [];
+        $kpis = $_POST['deputi_kpi_categories'] ?? [];
+
+        $unitRow = Database::fetch("SELECT code FROM units WHERE id = ?", [$unitId]);
+        $unitCode = strtoupper(preg_replace('/[^A-Z0-9]/i', '', (string)($unitRow['code'] ?? 'UNIT')));
+        if ($unitCode === '') $unitCode = 'UNIT';
+
+        $allowedTypes = ['Umum', 'Diniyah', 'Tahfidz', 'Tahsin', 'Baca Latin', 'National Kurikulum'];
+        $existingRows = Database::fetchAll("SELECT code, name FROM subjects WHERE unit_id = ?", [$unitId]);
+        $existingCodes = [];
+        $existingNames = [];
+        foreach ($existingRows as $er) {
+            $existingCodes[strtoupper(trim((string)$er['code']))] = true;
+            $existingNames[strtoupper(trim((string)$er['name']))] = true;
+        }
+
+        $inserted = 0;
+        $skippedDup = 0;
+        foreach ($names as $idx => $rawName) {
+            $name = trim((string)$rawName);
+            if ($name === '') {
+                continue;
+            }
+            $type = trim((string)($types[$idx] ?? 'Umum'));
+            if (!in_array($type, $allowedTypes, true)) {
+                $type = 'Umum';
+            }
+            $kpi = trim((string)($kpis[$idx] ?? ''));
+            $kpiVal = ($kpi !== '') ? $kpi : null;
+
+            $code = strtoupper(trim((string)($codes[$idx] ?? '')));
+            if ($code === '') {
+                $words = preg_split('/\s+/', preg_replace('/[^A-Za-z0-9\s]/', '', $name));
+                $abbr = '';
+                foreach ($words as $w) {
+                    if ($w !== '') $abbr .= strtoupper(substr($w, 0, 3));
+                }
+                if ($abbr === '') $abbr = 'MP';
+                $baseCode = $unitCode . '-' . substr($abbr, 0, 8);
+                $code = $baseCode;
+                $seq = 2;
+                while (isset($existingCodes[$code])) {
+                    $code = $baseCode . $seq;
+                    $seq++;
+                }
+            }
+
+            $nameUpper = strtoupper($name);
+            if (isset($existingCodes[$code]) || isset($existingNames[$nameUpper])) {
+                $skippedDup++;
+                continue;
+            }
+
+            Database::execute(
+                "INSERT INTO subjects (unit_id, code, name, type, deputi_kpi_category) VALUES (?, ?, ?, ?, ?)",
+                [$unitId, substr($code, 0, 30), $name, $type, $kpiVal]
+            );
+            $newId = (int)Database::lastInsertId();
+            AuditLog::log('CREATE_SUBJECT', 'subjects', $newId, null, ['code' => $code, 'name' => $name, 'bulk' => true]);
+            $existingCodes[$code] = true;
+            $existingNames[$nameUpper] = true;
+            $inserted++;
+        }
+
+        if ($inserted > 0) {
+            $msg = "{$inserted} mata pelajaran baru berhasil ditambahkan sekaligus.";
+            if ($skippedDup > 0) {
+                $msg .= " ({$skippedDup} baris dilewati karena kode/nama sudah ada).";
+            }
+            $this->setFlash('success', $msg);
+        } elseif ($skippedDup > 0) {
+            $this->setFlash('warning', "Tidak ada mata pelajaran baru ditambahkan karena seluruh {$skippedDup} baris sudah ada di unit ini.");
+        } else {
+            $this->setFlash('danger', 'Isi minimal 1 nama mata pelajaran untuk disimpan.');
+        }
+
+        $this->redirect(Auth::baseUrl() . '/subjects');
+    }
+
     public function deleteSubject(): void {
         $this->requireRole(['operator_sekolah', 'operator_yayasan']);
         $id = (int)($_POST['id'] ?? 0);

@@ -142,6 +142,7 @@ Router::post('/classes/remove-student', [MasterController::class, 'removeStudent
 Router::post('/classes/batch-placement', [MasterController::class, 'batchPlacement']);
 Router::get('/subjects', [MasterController::class, 'subjects']);
 Router::post('/subjects/save', [MasterController::class, 'saveSubject']);
+Router::post('/subjects/save-bulk', [MasterController::class, 'saveSubjectsBulk']);
 Router::post('/subjects/delete', [MasterController::class, 'deleteSubject']);
 Router::post('/subjects/assign-teacher', [MasterController::class, 'assignTeacherSubject']);
 Router::post('/subjects/unassign-teacher', [MasterController::class, 'unassignTeacherSubject']);
@@ -209,6 +210,9 @@ Router::get('/tahfidz/halaqah-siswa', [TahfidzController::class, 'halaqahSiswa']
 Router::post('/tahfidz/halaqah-siswa/save', [TahfidzController::class, 'saveHalaqahSiswa']);
 Router::post('/tahfidz/halaqah-siswa/update', [TahfidzController::class, 'updateHalaqahSiswa']);
 Router::post('/tahfidz/halaqah-siswa/delete', [TahfidzController::class, 'deleteHalaqahSiswa']);
+Router::post('/tahfidz/halaqah-siswa/api/create', [TahfidzController::class, 'apiCreateHalaqahSiswa']);
+Router::post('/tahfidz/halaqah-siswa/api/move-member', [TahfidzController::class, 'apiMoveHalaqahMember']);
+Router::post('/tahfidz/halaqah-siswa/api/remove-member', [TahfidzController::class, 'apiRemoveHalaqahMember']);
 Router::get('/tahfidz/halaqah-guru', [TahfidzController::class, 'halaqahGuru']);
 Router::post('/tahfidz/halaqah-guru/save', [TahfidzController::class, 'saveHalaqahGuru']);
 Router::get('/tahfidz/guru-target', [TahfidzController::class, 'guruTarget']);

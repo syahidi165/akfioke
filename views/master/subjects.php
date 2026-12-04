@@ -470,6 +470,9 @@ foreach ($assignments as $asg) {
             <button type="button" class="btn btn-outline" onclick="openAssignModal()">
                 <i class="fa-solid fa-user-check"></i> Plot Manual (Modal)
             </button>
+            <button type="button" class="btn btn-outline" onclick="openBulkSubjectModal()" style="border-color: #0d9488; color: #0f766e; font-weight: 600;">
+                <i class="fa-solid fa-layer-group"></i> Tambah Banyak Mapel
+            </button>
             <button type="button" class="btn btn-primary" onclick="openSubjectModal()">
                 <i class="fa-solid fa-plus"></i> Tambah Mapel Baru
             </button>
@@ -765,6 +768,9 @@ foreach ($assignments as $asg) {
                 <option value="Baca Latin">Baca Latin</option>
                 <option value="National Kurikulum">National Kurikulum</option>
             </select>
+            <button type="button" class="btn btn-outline btn-sm" onclick="openBulkSubjectModal()" style="border-color: #0d9488; color: #0f766e;">
+                <i class="fa-solid fa-layer-group"></i> Tambah Banyak Mapel
+            </button>
             <button type="button" class="btn btn-primary btn-sm" onclick="openSubjectModal()">
                 <i class="fa-solid fa-plus"></i> Tambah Mapel Baru
             </button>
@@ -1045,6 +1051,77 @@ foreach ($assignments as $asg) {
     <?= CSRF::field() ?>
     <input type="hidden" name="id" id="del_sub_id" value="0">
 </form>
+
+<!-- Modal Tambah Banyak Mapel Sekaligus -->
+<div class="modal-overlay" id="bulkSubjectModal">
+    <div class="modal-container" style="max-width: 880px; max-height: 90vh; display: flex; flex-direction: column;">
+        <form method="POST" action="<?= $baseUrl ?>/subjects/save-bulk" style="display: flex; flex-direction: column; overflow: hidden; height: 100%;">
+            <?= CSRF::field() ?>
+            <div class="modal-header">
+                <h3 class="card-title"><i class="fa-solid fa-layer-group" style="color: #0d9488;"></i> Tambah Banyak Mata Pelajaran Sekaligus</h3>
+                <button type="button" class="btn btn-outline btn-sm" onclick="closeBulkSubjectModal()">&times;</button>
+            </div>
+            <div class="modal-body" style="overflow-y: auto; flex: 1;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
+                    <div style="display: inline-flex; gap: 6px;">
+                        <button type="button" id="btnBulkTabGrid" class="btn btn-primary btn-sm" onclick="switchBulkTab('grid')">Grid Multi-Baris</button>
+                        <button type="button" id="btnBulkTabPaste" class="btn btn-outline btn-sm" onclick="switchBulkTab('paste')">Tempel Cepat (Daftar Nama)</button>
+                    </div>
+                    <div id="bulkGridActions" style="display: flex; gap: 6px;">
+                        <button type="button" class="btn btn-outline btn-sm" onclick="addBulkRows(1)"><i class="fa-solid fa-plus"></i> +1 Baris</button>
+                        <button type="button" class="btn btn-outline btn-sm" onclick="addBulkRows(5)"><i class="fa-solid fa-plus"></i> +5 Baris</button>
+                    </div>
+                </div>
+
+                <!-- Tab Paste Cepat -->
+                <div id="bulkPastePane" style="display: none; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; margin-bottom: 14px;">
+                    <div style="font-size: 0.84rem; font-weight: 600; color: #0f172a; margin-bottom: 6px;">Tempel Daftar Nama Mapel (1 mapel per baris):</div>
+                    <textarea id="bulkPasteTextarea" class="form-control" rows="6" placeholder="Matematika&#10;Bahasa Indonesia&#10;Bahasa Inggris&#10;IPA&#10;Pendidikan Agama Islam"></textarea>
+                    <div style="display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap;">
+                        <select id="bulkPasteDefaultType" class="form-control" style="width: 180px;">
+                            <option value="Umum">Jenis: Umum</option>
+                            <option value="Diniyah">Jenis: Diniyah</option>
+                            <option value="Tahfidz">Jenis: Tahfidz</option>
+                            <option value="Tahsin">Jenis: Tahsin</option>
+                            <option value="Baca Latin">Jenis: Baca Latin</option>
+                            <option value="National Kurikulum">Jenis: National Kurikulum</option>
+                        </select>
+                        <button type="button" class="btn btn-primary btn-sm" onclick="generateRowsFromPaste()">
+                            <i class="fa-solid fa-wand-magic-sparkles"></i> Masukkan ke Grid
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Tab Grid Multi-Baris -->
+                <div id="bulkGridPane">
+                    <div style="font-size: 0.8rem; color: #64748b; margin-bottom: 8px;">
+                        <i class="fa-solid fa-circle-info" style="color: #0d9488;"></i>
+                        <strong>Kode Mapel</strong> boleh dikosongkan (otomatis dibuat dari kode unit + inisial nama). <strong>Standar KPI Deputi</strong> juga opsional — bisa dipilih langsung sekarang atau diatur belakangan di Papan Standar KPI.
+                    </div>
+                    <div style="overflow-x: auto;">
+                        <table class="table" style="margin: 0;">
+                            <thead>
+                                <tr>
+                                    <th style="width: 36px; text-align: center;">No</th>
+                                    <th style="width: 140px;">Kode (Opsional)</th>
+                                    <th>Nama Mata Pelajaran <span style="color: #ef4444;">*</span></th>
+                                    <th style="width: 160px;">Jenis Mapel</th>
+                                    <th style="width: 210px;">Standar KPI (Opsional)</th>
+                                    <th style="width: 46px;"></th>
+                                </tr>
+                            </thead>
+                            <tbody id="bulkSubjectTbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" onclick="closeBulkSubjectModal()">Batal</button>
+                <button type="submit" class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Simpan Semua Mapel</button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <!-- Toast Notification + Undo -->
 <div id="posToast" class="pos-toast">
@@ -2105,6 +2182,103 @@ function editSubject(s) {
 }
 function closeSubjectModal() {
     document.getElementById('subjectModal').classList.remove('active');
+}
+
+function openBulkSubjectModal() {
+    const tbody = document.getElementById('bulkSubjectTbody');
+    if (tbody && tbody.children.length === 0) {
+        addBulkRows(5);
+    }
+    switchBulkTab('grid');
+    document.getElementById('bulkSubjectModal').classList.add('active');
+}
+function closeBulkSubjectModal() {
+    document.getElementById('bulkSubjectModal').classList.remove('active');
+}
+function switchBulkTab(tab) {
+    const gridPane = document.getElementById('bulkGridPane');
+    const pastePane = document.getElementById('bulkPastePane');
+    const gridActs = document.getElementById('bulkGridActions');
+    const btnG = document.getElementById('btnBulkTabGrid');
+    const btnP = document.getElementById('btnBulkTabPaste');
+    if (tab === 'paste') {
+        gridPane.style.display = 'none';
+        gridActs.style.display = 'none';
+        pastePane.style.display = 'block';
+        btnG.className = 'btn btn-outline btn-sm';
+        btnP.className = 'btn btn-primary btn-sm';
+    } else {
+        gridPane.style.display = 'block';
+        gridActs.style.display = 'flex';
+        pastePane.style.display = 'none';
+        btnG.className = 'btn btn-primary btn-sm';
+        btnP.className = 'btn btn-outline btn-sm';
+    }
+}
+function getBulkKpiOptionsHtml(selectedVal = '') {
+    let html = '<option value="">-- Atur Nanti / Tanpa KPI --</option>';
+    (POS_DATA.kpiStandards || []).forEach(k => {
+        const sel = (k.kpi_category === selectedVal) ? ' selected' : '';
+        html += `<option value="${esc(k.kpi_category)}"${sel}>${esc(k.kpi_category)} (KKM ${parseInt(k.kkm_score, 10)})</option>`;
+    });
+    return html;
+}
+function addBulkRows(count = 1, prefillList = null) {
+    const tbody = document.getElementById('bulkSubjectTbody');
+    if (!tbody) return;
+    const total = prefillList ? prefillList.length : count;
+    for (let i = 0; i < total; i++) {
+        const item = prefillList ? prefillList[i] : { code: '', name: '', type: 'Umum', kpi: '' };
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td class="bulk-row-no" style="text-align:center; font-weight:600; color:#64748b;"></td>
+            <td><input type="text" name="codes[]" class="form-control" value="${esc(item.code || '')}" placeholder="Auto" style="font-size:0.82rem; padding:6px 8px;"></td>
+            <td><input type="text" name="names[]" class="form-control" value="${esc(item.name || '')}" placeholder="Nama Mata Pelajaran" style="font-size:0.84rem; padding:6px 8px;"></td>
+            <td>
+                <select name="types[]" class="form-control" style="font-size:0.82rem; padding:6px 6px;">
+                    <option value="Umum" ${item.type === 'Umum' ? 'selected' : ''}>Umum</option>
+                    <option value="Diniyah" ${item.type === 'Diniyah' ? 'selected' : ''}>Diniyah</option>
+                    <option value="Tahfidz" ${item.type === 'Tahfidz' ? 'selected' : ''}>Tahfidz</option>
+                    <option value="Tahsin" ${item.type === 'Tahsin' ? 'selected' : ''}>Tahsin</option>
+                    <option value="Baca Latin" ${item.type === 'Baca Latin' ? 'selected' : ''}>Baca Latin</option>
+                    <option value="National Kurikulum" ${item.type === 'National Kurikulum' ? 'selected' : ''}>National Kurikulum</option>
+                </select>
+            </td>
+            <td>
+                <select name="deputi_kpi_categories[]" class="form-control" style="font-size:0.8rem; padding:6px 6px;">
+                    ${getBulkKpiOptionsHtml(item.kpi || '')}
+                </select>
+            </td>
+            <td style="text-align:center;">
+                <button type="button" class="pos-icon-btn danger" onclick="this.closest('tr').remove(); renumberBulkRows();" title="Hapus baris"><i class="fa-solid fa-xmark"></i></button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    }
+    renumberBulkRows();
+}
+function renumberBulkRows() {
+    document.querySelectorAll('#bulkSubjectTbody .bulk-row-no').forEach((td, i) => {
+        td.textContent = i + 1;
+    });
+}
+function generateRowsFromPaste() {
+    const raw = document.getElementById('bulkPasteTextarea').value || '';
+    const defType = document.getElementById('bulkPasteDefaultType').value || 'Umum';
+    const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    if (!lines.length) {
+        alert('Tempel minimal 1 nama mata pelajaran.');
+        return;
+    }
+    const tbody = document.getElementById('bulkSubjectTbody');
+    // Hapus baris kosong yang belum diisi sebelum append
+    Array.from(tbody.querySelectorAll('tr')).forEach(tr => {
+        const nameInp = tr.querySelector('input[name="names[]"]');
+        if (nameInp && !nameInp.value.trim()) tr.remove();
+    });
+    addBulkRows(0, lines.map(name => ({ code: '', name, type: defType, kpi: '' })));
+    document.getElementById('bulkPasteTextarea').value = '';
+    switchBulkTab('grid');
 }
 function confirmDeleteSubject(id, name, code) {
     if (!confirm(`Hapus mata pelajaran "${name}" (${code})?\n\nCatatan: Plotting guru/kelas pada mapel ini akan ikut dilepas. Mapel yang sudah memiliki data nilai siswa tidak dapat dihapus.`)) {

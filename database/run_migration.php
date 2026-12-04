@@ -315,4 +315,12 @@ try {
     echo "[SKIP] Migrasi PO Gedung Bersama: " . $e->getMessage() . "\n";
 }
 
+// 22. Migrasi tahfidz_halaqah.class_id (1 Halaqah = 1 Kelas)
+try {
+    require_once __DIR__ . '/migrate_halaqah_class_id.php';
+    echo "[OK] Migrasi tahfidz_halaqah.class_id selesai.\n";
+} catch (\Throwable $e) {
+    echo "[SKIP] Migrasi tahfidz_halaqah.class_id: " . $e->getMessage() . "\n";
+}
+
 echo "=== MIGRASI SELESAI DENGAN SUKSES! ===\n";

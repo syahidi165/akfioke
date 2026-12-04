@@ -1,7 +1,7 @@
 # MASEKO / AKFIOKE — Sistem Manajemen Sekolah Terpadu & Penilaian Kinerja (AKFI)
 ### Yayasan Islam Al Kahfi Batam
 
-> *Terakhir diperbarui: 04 Desember 2026 (Sinkronisasi codebase hingga Penugasan Lintas Unit Sarpras & TU, SMTP Deputi Pendidikan Tersendiri `/settings/smtp-deputi`, PO Gedung Bersama Multi-Unit dengan Split RAPBS Seimbang, Inventaris Aset Bersama Gedung Terpisah, serta Papan Drag-and-Drop Pos Mapel & KPI `/subjects`)*
+> *Terakhir diperbarui: 04 Desember 2026 (Sinkronisasi codebase hingga Halaqah Santri Drag-and-Drop 1 Kelas + Auto-Nama Kelas-Guru `/tahfidz/halaqah-siswa`, Isolasi Unit Target Capaian Tahfidz `/tahfidz/target-siswa`, Input Banyak Mapel Sekaligus `/subjects/save-bulk`, Penugasan Lintas Unit Sarpras & TU, SMTP Deputi `/settings/smtp-deputi`, PO Gedung Bersama Multi-Unit, Inventaris Aset Bersama Terpisah, & Sinkronisasi KKM Guru Mapel)*
 
 Aplikasi web enterprise yang dikembangkan khusus untuk **Yayasan Islam Al Kahfi Batam** menggunakan **PHP 8.x Native + MariaDB/MySQL**, dirancang responsif dengan orientasi **Sidebar**, dukungan **Progressive Web App (PWA)**, multi-role switcher, **Delegasi Izin Switch Akun**, filter **Tahun Ajaran & Semester (Opsi B: 1 TA = 2 Semester Juli–Juni)** global, penyimpanan multi-tier (**Hot & Cold Storage NAS**), serta berjalan secara **offline-ready** tanpa ketergantungan CDN eksternal.
 
@@ -268,6 +268,7 @@ akfioke/
 │   ├── seed.sql                            # Data awal: surah, halaman Madinah, role, akun, indikator AKFI
 │   ├── run_migration.php                   # Migrasi terpadu (Deputi, RAPBS, Struktur Kurikulum, Lintas Unit, dll.)
 │   ├── migrate_cross_unit_roles.php        # Migrasi kolom unit_id pada user_roles (Lintas Unit)
+│   ├── migrate_halaqah_class_id.php        # Migrasi kolom class_id pada tahfidz_halaqah (1 Halaqah = 1 Kelas)
 │   ├── migrate_po_enhancements.php         # Migrasi kategori PO (Perawatan/Peremajaan) & riwayat koreksi
 │   ├── migrate_po_gallery_and_category.php # Migrasi galeri foto PO per unit & kategori Pengadaan Baru
 │   ├── migrate_po_rapbs_smtp.php           # Migrasi SMTP Kepsek terpisah, PO<->RAPBS, Non-RAPBS, & mutasi RAPBS

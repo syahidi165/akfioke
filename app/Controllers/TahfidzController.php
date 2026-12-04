@@ -657,25 +657,87 @@ class TahfidzController extends Controller {
     }
 
     // --- 4. HALAQAH SISWA & BASELINE 3X SETAHUN ---
+    private static bool $halaqahClassChecked = false;
+
+    private function ensureHalaqahClassColumn(): void {
+        if (self::$halaqahClassChecked) {
+            return;
+        }
+        self::$halaqahClassChecked = true;
+        try {
+            $exists = Database::fetch(
+                "SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tahfidz_halaqah' AND COLUMN_NAME = 'class_id'"
+            );
+            if ((int)($exists['cnt'] ?? 0) === 0) {
+                Database::execute("ALTER TABLE `tahfidz_halaqah` ADD COLUMN `class_id` INT(11) NULL DEFAULT NULL AFTER `tutor_employee_id`");
+                Database::execute("ALTER TABLE `tahfidz_halaqah` ADD INDEX `idx_halaqah_class` (`class_id`)");
+            }
+        } catch (\Throwable $e) {
+            // Abaikan bila tanpa hak DDL
+        }
+    }
+
+    private function generateHalaqahName(string $className, string $tutorName, int $unitId, int $taId, int $excludeId = 0): string {
+        $base = trim($className) . ' - ' . trim($tutorName);
+        if (mb_strlen($base) > 94) {
+            $base = mb_substr($base, 0, 94);
+        }
+        $candidate = $base;
+        $seq = 2;
+        while (true) {
+            $dup = Database::fetch(
+                "SELECT id FROM tahfidz_halaqah
+                 WHERE unit_id = ? AND academic_year_id = ? AND type = 'Siswa' AND name = ? AND id != ?
+                 LIMIT 1",
+                [$unitId, $taId, $candidate, $excludeId]
+            );
+            if (!$dup) {
+                break;
+            }
+            $suffix = ' (' . $seq . ')';
+            $candidate = mb_substr($base, 0, 100 - mb_strlen($suffix)) . $suffix;
+            $seq++;
+        }
+        return mb_substr($candidate, 0, 100);
+    }
+
+    private function sendTahfidzJson(array $payload, int $statusCode = 200): void {
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        http_response_code($statusCode);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     public function halaqahSiswa(): void {
         $this->requireRole('koor_tahfidz');
+        $this->ensureHalaqahClassColumn();
         $unitId = Auth::unitId();
         $taId = Auth::academicYearId();
 
+        $classes = Database::fetchAll(
+            "SELECT id, name FROM classes WHERE unit_id = ? AND academic_year_id = ? ORDER BY name ASC",
+            [$unitId, $taId]
+        );
+
         $halaqahs = Database::fetchAll(
-            "SELECT h.*, e.nama as tutor_name, COUNT(m.student_id) as member_count 
+            "SELECT h.*, e.nama as tutor_name, c.name as class_name, COUNT(m.student_id) as member_count 
              FROM tahfidz_halaqah h 
-             JOIN employees e ON h.tutor_employee_id = e.id 
+             LEFT JOIN employees e ON h.tutor_employee_id = e.id 
+             LEFT JOIN classes c ON h.class_id = c.id
              LEFT JOIN tahfidz_halaqah_members m ON h.id = m.halaqah_id 
              WHERE h.unit_id = ? AND h.academic_year_id = ? AND h.type = 'Siswa' 
              GROUP BY h.id 
-             ORDER BY h.name ASC",
+             ORDER BY c.name ASC, h.name ASC",
             [$unitId, $taId]
         );
 
         // Ambil seluruh santri anggota kelompok halaqah siswa pada TA ini
         $membersRaw = Database::fetchAll(
-            "SELECT hm.halaqah_id, s.id as student_id, s.nama, s.nis, c.name as class_name 
+            "SELECT hm.halaqah_id, s.id as student_id, s.nama, s.nis, cs.class_id, c.name as class_name 
              FROM tahfidz_halaqah_members hm 
              JOIN students s ON hm.student_id = s.id 
              LEFT JOIN class_students cs ON s.id = cs.student_id AND cs.status = 'Aktif' 
@@ -693,6 +755,7 @@ class TahfidzController extends Controller {
                 'id'         => (int)$m['student_id'],
                 'nama'       => $m['nama'],
                 'nis'        => $m['nis'],
+                'class_id'   => !empty($m['class_id']) ? (int)$m['class_id'] : null,
                 'class_name' => $m['class_name'] ?? 'Non-Kelas'
             ];
         }
@@ -701,7 +764,7 @@ class TahfidzController extends Controller {
         $tutors = Database::fetchAll(
             "SELECT e.id, e.nama 
              FROM employees e 
-             WHERE e.is_deleted = 0 
+             WHERE e.is_deleted = 0 AND e.status = 'Aktif'
                AND (
                    e.unit_id = ? 
                    OR EXISTS (SELECT 1 FROM user_roles urx WHERE urx.user_id = e.user_id AND urx.unit_id = ?)
@@ -710,7 +773,7 @@ class TahfidzController extends Controller {
             [$unitId, $unitId]
         );
         $unassignedStudents = Database::fetchAll(
-            "SELECT s.*, c.name as class_name FROM students s 
+            "SELECT s.id, s.nama, s.nis, cs.class_id, c.name as class_name FROM students s 
              LEFT JOIN class_students cs ON s.id = cs.student_id AND cs.status = 'Aktif' 
              LEFT JOIN classes c ON cs.class_id = c.id 
              WHERE s.unit_id = ? AND s.status = 'Aktif' 
@@ -719,12 +782,13 @@ class TahfidzController extends Controller {
                  JOIN tahfidz_halaqah h ON hm.halaqah_id = h.id 
                  WHERE h.unit_id = ? AND h.academic_year_id = ? AND h.type = 'Siswa' AND hm.student_id IS NOT NULL
              )
-             ORDER BY s.nama ASC",
+             ORDER BY c.name ASC, s.nama ASC",
             [$unitId, $unitId, $taId]
         );
 
         $this->view('tahfidz/halaqah_siswa', [
             'pageTitle'          => 'Kelola Halaqah Santri & Pembagian Guru Tahfidz',
+            'classes'            => $classes,
             'halaqahs'           => $halaqahs,
             'halaqahMembers'     => $halaqahMembers,
             'tutors'             => $tutors,
@@ -734,35 +798,58 @@ class TahfidzController extends Controller {
 
     public function saveHalaqahSiswa(): void {
         $this->requireRole('koor_tahfidz');
-        $name = trim($_POST['name'] ?? '');
+        $this->ensureHalaqahClassColumn();
+        $classId = (int)($_POST['class_id'] ?? 0);
         $tutorId = (int)($_POST['tutor_employee_id'] ?? 0);
         $studentIds = $_POST['student_ids'] ?? [];
         $unitId = Auth::unitId();
         $taId = Auth::academicYearId();
 
-        if (!empty($name) && $tutorId > 0) {
+        $cls = Database::fetch("SELECT id, name FROM classes WHERE id = ? AND unit_id = ? AND academic_year_id = ?", [$classId, $unitId, $taId]);
+        $tutor = Database::fetch("SELECT id, nama FROM employees WHERE id = ? AND is_deleted = 0", [$tutorId]);
+
+        if ($cls && $tutor) {
+            $name = $this->generateHalaqahName($cls['name'], $tutor['nama'], $unitId, $taId);
             Database::execute(
-                "INSERT INTO tahfidz_halaqah (unit_id, academic_year_id, tutor_employee_id, type, name) VALUES (?, ?, ?, 'Siswa', ?)",
-                [$unitId, $taId, $tutorId, $name]
+                "INSERT INTO tahfidz_halaqah (unit_id, academic_year_id, tutor_employee_id, class_id, type, name) VALUES (?, ?, ?, ?, 'Siswa', ?)",
+                [$unitId, $taId, $tutorId, $classId, $name]
             );
             $hqId = (int)Database::lastInsertId();
 
+            $addedCount = 0;
+            $skippedDiffClass = 0;
             if (is_array($studentIds)) {
                 foreach ($studentIds as $sId) {
-                    Database::execute("INSERT INTO tahfidz_halaqah_members (halaqah_id, student_id) VALUES (?, ?)", [$hqId, (int)$sId]);
+                    $stId = (int)$sId;
+                    if ($stId <= 0) continue;
+                    $inClass = Database::fetch(
+                        "SELECT 1 FROM class_students WHERE student_id = ? AND class_id = ? AND status = 'Aktif'",
+                        [$stId, $classId]
+                    );
+                    if (!$inClass) {
+                        $skippedDiffClass++;
+                        continue;
+                    }
+                    Database::execute("INSERT INTO tahfidz_halaqah_members (halaqah_id, student_id) VALUES (?, ?)", [$hqId, $stId]);
+                    $addedCount++;
                 }
             }
-            $this->setFlash('success', 'Halaqah baru dan penempatan santri berhasil disimpan.');
+            $msg = "Halaqah '{$name}' berhasil dibuat ({$addedCount} santri ditambahkan).";
+            if ($skippedDiffClass > 0) {
+                $msg .= " {$skippedDiffClass} santri dilewati karena berbeda kelas.";
+            }
+            $this->setFlash('success', $msg);
         } else {
-            $this->setFlash('danger', 'Nama halaqah dan guru pengampu wajib diisi.');
+            $this->setFlash('danger', 'Kelas dan guru pengampu wajib dipilih.');
         }
         $this->redirect(Auth::baseUrl() . '/tahfidz/halaqah-siswa');
     }
 
     public function updateHalaqahSiswa(): void {
         $this->requireRole('koor_tahfidz');
+        $this->ensureHalaqahClassColumn();
         $id = (int)($_POST['id'] ?? 0);
-        $name = trim($_POST['name'] ?? '');
+        $classId = (int)($_POST['class_id'] ?? 0);
         $tutorId = (int)($_POST['tutor_employee_id'] ?? 0);
         $removeStudentIds = $_POST['remove_student_ids'] ?? [];
         $addStudentIds = $_POST['add_student_ids'] ?? [];
@@ -780,16 +867,24 @@ class TahfidzController extends Controller {
             return;
         }
 
-        if (empty($name) || $tutorId <= 0) {
-            $this->setFlash('danger', 'Nama halaqah dan guru pengampu wajib diisi.');
+        if ($classId <= 0 && !empty($hq['class_id'])) {
+            $classId = (int)$hq['class_id'];
+        }
+        $cls = Database::fetch("SELECT id, name FROM classes WHERE id = ? AND unit_id = ? AND academic_year_id = ?", [$classId, $unitId, $taId]);
+        $tutor = Database::fetch("SELECT id, nama FROM employees WHERE id = ? AND is_deleted = 0", [$tutorId]);
+
+        if (!$cls || !$tutor) {
+            $this->setFlash('danger', 'Kelas dan guru pengampu wajib dipilih.');
             $this->redirect(Auth::baseUrl() . '/tahfidz/halaqah-siswa');
             return;
         }
 
-        // 1. Update nama halaqah dan guru pengampu
+        // Auto-generate nama halaqah baru (Kelas - Guru)
+        $name = $this->generateHalaqahName($cls['name'], $tutor['nama'], $unitId, $taId, $id);
+
         Database::execute(
-            "UPDATE tahfidz_halaqah SET name = ?, tutor_employee_id = ? WHERE id = ?",
-            [$name, $tutorId, $id]
+            "UPDATE tahfidz_halaqah SET name = ?, tutor_employee_id = ?, class_id = ? WHERE id = ?",
+            [$name, $tutorId, $classId, $id]
         );
 
         // 2. Kurangi siswa jika ada yang dipilih untuk dikeluarkan
@@ -804,12 +899,21 @@ class TahfidzController extends Controller {
             }
         }
 
-        // 3. Tambah siswa baru ke halaqah
+        // 3. Tambah siswa baru ke halaqah (ketat harus 1 kelas)
         $addedCount = 0;
+        $skippedDiffClass = 0;
         if (!empty($addStudentIds) && is_array($addStudentIds)) {
             foreach ($addStudentIds as $sId) {
                 $stId = (int)$sId;
                 if ($stId > 0) {
+                    $inClass = Database::fetch(
+                        "SELECT 1 FROM class_students WHERE student_id = ? AND class_id = ? AND status = 'Aktif'",
+                        [$stId, $classId]
+                    );
+                    if (!$inClass) {
+                        $skippedDiffClass++;
+                        continue;
+                    }
                     $exists = Database::fetch(
                         "SELECT 1 FROM tahfidz_halaqah_members WHERE halaqah_id = ? AND student_id = ?",
                         [$id, $stId]
@@ -826,15 +930,197 @@ class TahfidzController extends Controller {
         }
 
         AuditLog::log('UPDATE_HALAQAH_SISWA', 'tahfidz_halaqah', $id, $hq, [
-            'name' => $name, 'tutor_id' => $tutorId, 'removed' => $removedCount, 'added' => $addedCount
+            'name' => $name, 'class_id' => $classId, 'tutor_id' => $tutorId, 'removed' => $removedCount, 'added' => $addedCount
         ]);
 
         $msg = "Halaqah '{$name}' berhasil diperbarui.";
         if ($addedCount > 0 || $removedCount > 0) {
             $msg .= " ({$addedCount} santri ditambahkan, {$removedCount} santri dikeluarkan)";
         }
+        if ($skippedDiffClass > 0) {
+            $msg .= " [{$skippedDiffClass} santri dilewati karena berbeda kelas]";
+        }
         $this->setFlash('success', $msg);
         $this->redirect(Auth::baseUrl() . '/tahfidz/halaqah-siswa');
+    }
+
+    public function apiCreateHalaqahSiswa(): void {
+        $this->requireRole('koor_tahfidz');
+        $this->ensureHalaqahClassColumn();
+        $unitId = Auth::unitId();
+        $taId = Auth::academicYearId();
+        $classId = (int)($_POST['class_id'] ?? 0);
+        $tutorId = (int)($_POST['tutor_employee_id'] ?? 0);
+
+        $cls = Database::fetch("SELECT id, name FROM classes WHERE id = ? AND unit_id = ? AND academic_year_id = ?", [$classId, $unitId, $taId]);
+        $tutor = Database::fetch("SELECT id, nama FROM employees WHERE id = ? AND is_deleted = 0", [$tutorId]);
+        if (!$cls || !$tutor) {
+            $this->sendTahfidzJson(['ok' => false, 'message' => 'Pilih Kelas dan Guru Pengampu yang valid.'], 422);
+        }
+
+        $name = $this->generateHalaqahName($cls['name'], $tutor['nama'], $unitId, $taId);
+        Database::execute(
+            "INSERT INTO tahfidz_halaqah (unit_id, academic_year_id, tutor_employee_id, class_id, type, name) VALUES (?, ?, ?, ?, 'Siswa', ?)",
+            [$unitId, $taId, $tutorId, $classId, $name]
+        );
+        $hqId = (int)Database::lastInsertId();
+
+        AuditLog::log('CREATE_HALAQAH_SISWA', 'tahfidz_halaqah', $hqId, null, [
+            'name' => $name, 'class_id' => $classId, 'tutor_id' => $tutorId
+        ]);
+
+        $this->sendTahfidzJson([
+            'ok'      => true,
+            'halaqah' => [
+                'id'                => $hqId,
+                'name'              => $name,
+                'class_id'          => $classId,
+                'class_name'        => $cls['name'],
+                'tutor_employee_id' => $tutorId,
+                'tutor_name'        => $tutor['nama'],
+                'member_count'      => 0
+            ]
+        ]);
+    }
+
+    public function apiMoveHalaqahMember(): void {
+        $this->requireRole('koor_tahfidz');
+        $this->ensureHalaqahClassColumn();
+        $unitId = Auth::unitId();
+        $taId = Auth::academicYearId();
+        $targetHalaqahId = (int)($_POST['target_halaqah_id'] ?? 0);
+        $studentIds = $_POST['student_ids'] ?? [];
+        if (!is_array($studentIds)) {
+            $studentIds = [(int)$studentIds];
+        }
+        $studentIds = array_values(array_unique(array_filter(array_map('intval', $studentIds))));
+
+        if ($targetHalaqahId <= 0 || empty($studentIds)) {
+            $this->sendTahfidzJson(['ok' => false, 'message' => 'Halaqah tujuan dan santri wajib dipilih.'], 422);
+        }
+
+        $hq = Database::fetch(
+            "SELECT h.*, c.name as class_name
+             FROM tahfidz_halaqah h
+             LEFT JOIN classes c ON h.class_id = c.id
+             WHERE h.id = ? AND h.unit_id = ? AND h.academic_year_id = ? AND h.type = 'Siswa'",
+            [$targetHalaqahId, $unitId, $taId]
+        );
+        if (!$hq) {
+            $this->sendTahfidzJson(['ok' => false, 'message' => 'Halaqah tujuan tidak ditemukan.'], 404);
+        }
+        if (empty($hq['class_id'])) {
+            $this->sendTahfidzJson(['ok' => false, 'message' => 'Halaqah lama ini belum terikat ke kelas. Klik Edit pada halaqah untuk menetapkan kelasnya terlebih dahulu.'], 422);
+        }
+        $targetClassId = (int)$hq['class_id'];
+
+        $moved = [];
+        foreach ($studentIds as $stId) {
+            $st = Database::fetch(
+                "SELECT s.id, s.nama, s.nis, cs.class_id, c.name as class_name
+                 FROM students s
+                 LEFT JOIN class_students cs ON s.id = cs.student_id AND cs.status = 'Aktif'
+                 LEFT JOIN classes c ON cs.class_id = c.id
+                 WHERE s.id = ? AND s.unit_id = ? AND s.status = 'Aktif'",
+                [$stId, $unitId]
+            );
+            if (!$st) {
+                continue;
+            }
+            if ((int)($st['class_id'] ?? 0) !== $targetClassId) {
+                $stClass = $st['class_name'] ?: 'Tanpa Rombel';
+                $this->sendTahfidzJson([
+                    'ok'      => false,
+                    'message' => "Ditolak: {$st['nama']} berada di kelas {$stClass}, sedangkan halaqah '{$hq['name']}' khusus kelas {$hq['class_name']}."
+                ], 422);
+            }
+
+            $prevMembership = Database::fetch(
+                "SELECT hm.halaqah_id
+                 FROM tahfidz_halaqah_members hm
+                 JOIN tahfidz_halaqah h ON hm.halaqah_id = h.id
+                 WHERE hm.student_id = ? AND h.unit_id = ? AND h.academic_year_id = ? AND h.type = 'Siswa'
+                 LIMIT 1",
+                [$stId, $unitId, $taId]
+            );
+            $prevHalaqahId = $prevMembership ? (int)$prevMembership['halaqah_id'] : null;
+
+            if ($prevHalaqahId === $targetHalaqahId) {
+                continue;
+            }
+
+            Database::execute(
+                "DELETE hm FROM tahfidz_halaqah_members hm
+                 JOIN tahfidz_halaqah h ON hm.halaqah_id = h.id
+                 WHERE hm.student_id = ? AND h.unit_id = ? AND h.academic_year_id = ? AND h.type = 'Siswa'",
+                [$stId, $unitId, $taId]
+            );
+            Database::execute(
+                "INSERT INTO tahfidz_halaqah_members (halaqah_id, student_id) VALUES (?, ?)",
+                [$targetHalaqahId, $stId]
+            );
+
+            $moved[] = [
+                'student'             => [
+                    'id'         => (int)$st['id'],
+                    'nama'       => $st['nama'],
+                    'nis'        => $st['nis'],
+                    'class_id'   => (int)$st['class_id'],
+                    'class_name' => $st['class_name']
+                ],
+                'previous_halaqah_id' => $prevHalaqahId
+            ];
+        }
+
+        AuditLog::log('MOVE_HALAQAH_MEMBER', 'tahfidz_halaqah', $targetHalaqahId, null, [
+            'count' => count($moved)
+        ]);
+
+        $this->sendTahfidzJson([
+            'ok'                => true,
+            'target_halaqah_id' => $targetHalaqahId,
+            'moved'             => $moved
+        ]);
+    }
+
+    public function apiRemoveHalaqahMember(): void {
+        $this->requireRole('koor_tahfidz');
+        $this->ensureHalaqahClassColumn();
+        $unitId = Auth::unitId();
+        $taId = Auth::academicYearId();
+        $halaqahId = (int)($_POST['halaqah_id'] ?? 0);
+        $studentId = (int)($_POST['student_id'] ?? 0);
+
+        $hq = Database::fetch(
+            "SELECT id, name FROM tahfidz_halaqah WHERE id = ? AND unit_id = ? AND academic_year_id = ? AND type = 'Siswa'",
+            [$halaqahId, $unitId, $taId]
+        );
+        if (!$hq || $studentId <= 0) {
+            $this->sendTahfidzJson(['ok' => false, 'message' => 'Data halaqah atau santri tidak valid.'], 404);
+        }
+
+        $st = Database::fetch(
+            "SELECT s.id, s.nama, s.nis, cs.class_id, c.name as class_name
+             FROM students s
+             LEFT JOIN class_students cs ON s.id = cs.student_id AND cs.status = 'Aktif'
+             LEFT JOIN classes c ON cs.class_id = c.id
+             WHERE s.id = ? AND s.unit_id = ?",
+            [$studentId, $unitId]
+        );
+        Database::execute("DELETE FROM tahfidz_halaqah_members WHERE halaqah_id = ? AND student_id = ?", [$halaqahId, $studentId]);
+        AuditLog::log('REMOVE_HALAQAH_MEMBER', 'tahfidz_halaqah', $halaqahId, null, ['student_id' => $studentId]);
+
+        $this->sendTahfidzJson([
+            'ok'         => true,
+            'halaqah_id' => $halaqahId,
+            'student'    => $st ? [
+                'id'         => (int)$st['id'],
+                'nama'       => $st['nama'],
+                'nis'        => $st['nis'],
+                'class_id'   => !empty($st['class_id']) ? (int)$st['class_id'] : null,
+                'class_name' => $st['class_name'] ?? 'Non-Kelas'
+            ] : null
+        ]);
     }
 
     public function deleteHalaqahSiswa(): void {
@@ -1301,11 +1587,35 @@ class TahfidzController extends Controller {
         $this->requireRole(['koor_tahfidz', 'kepala_sekolah', 'deputi_pendidikan', 'direktur_pendidikan', 'operator_yayasan']);
         $taId = Auth::academicYearId();
         
-        $userUnitId = Auth::unitId();
-        $isExecutive = Auth::hasAnyRole(['deputi_pendidikan', 'direktur_pendidikan', 'operator_yayasan']);
-        $selectedUnitId = $userUnitId;
-        if (isset($_GET['unit_id'])) {
-            $selectedUnitId = (int)$_GET['unit_id'];
+        $userUnitId = (int)Auth::unitId();
+        $activeRole = Auth::activeRoleName();
+        $isGlobalExec = in_array($activeRole, ['direktur_pendidikan', 'operator_yayasan'], true);
+        $isDeputi = ($activeRole === 'deputi_pendidikan');
+        $isExecutive = $isGlobalExec || $isDeputi;
+
+        if ($isGlobalExec) {
+            $allowedUnits = Database::fetchAll("SELECT id, code, name FROM units WHERE is_active = 1 AND deleted_at IS NULL ORDER BY id ASC");
+            $allowedUnitIds = array_map('intval', array_column($allowedUnits, 'id'));
+            $selectedUnitId = isset($_GET['unit_id']) ? (int)$_GET['unit_id'] : $userUnitId;
+            if (!in_array($selectedUnitId, $allowedUnitIds, true) && !empty($allowedUnitIds)) {
+                $selectedUnitId = $allowedUnitIds[0];
+            }
+            $canSwitchUnit = count($allowedUnits) > 1;
+        } elseif ($isDeputi) {
+            $allowedUnitIds = array_map('intval', DeputiController::getDeputiUnitIds((int)Auth::id()));
+            $allowedUnits = !empty($allowedUnitIds)
+                ? Database::fetchAll("SELECT id, code, name FROM units WHERE id IN (" . implode(',', array_fill(0, count($allowedUnitIds), '?')) . ") AND is_active = 1 AND deleted_at IS NULL ORDER BY id ASC", $allowedUnitIds)
+                : [];
+            $selectedUnitId = isset($_GET['unit_id']) ? (int)$_GET['unit_id'] : ($allowedUnitIds[0] ?? $userUnitId);
+            if (!empty($allowedUnitIds) && !in_array($selectedUnitId, $allowedUnitIds, true)) {
+                $selectedUnitId = $allowedUnitIds[0];
+            }
+            $canSwitchUnit = count($allowedUnits) > 1;
+        } else {
+            // koor_tahfidz & kepala_sekolah: dikunci ketat pada unit tempat bernaung (Auth::unitId())
+            $selectedUnitId = $userUnitId;
+            $allowedUnits = Database::fetchAll("SELECT id, code, name FROM units WHERE id = ?", [$selectedUnitId]);
+            $canSwitchUnit = false;
         }
 
         // Definisi konfigurasi jenjang berdasarkan unit
@@ -1358,16 +1668,32 @@ class TahfidzController extends Controller {
             ]
         ];
 
-        // Jika unit 1 (KB), satukan dengan unit 2 (TK)
-        if ($selectedUnitId === 1) {
-            $selectedUnitId = 2;
+        // Jika unit 1 (KB) pada mode eksekutif lama, atau cocokkan jenjang berdasarkan nama/kode unit
+        $unitRow = Database::fetch("SELECT id, code, name FROM units WHERE id = ?", [$selectedUnitId]);
+        $activeConfig = $unitConfigs[$selectedUnitId] ?? null;
+        if (!$activeConfig && $unitRow) {
+            $uText = strtoupper(($unitRow['code'] ?? '') . ' ' . ($unitRow['name'] ?? ''));
+            if (str_contains($uText, 'SMA') || str_contains($uText, 'MA ')) {
+                $activeConfig = $unitConfigs[5];
+            } elseif (str_contains($uText, 'SMP') || str_contains($uText, 'MTS')) {
+                $activeConfig = $unitConfigs[4];
+            } elseif (str_contains($uText, 'TK') || str_contains($uText, 'KB')) {
+                $activeConfig = $unitConfigs[2];
+            } else {
+                $activeConfig = $unitConfigs[3];
+            }
+        }
+        if (!$activeConfig) {
+            $activeConfig = $unitConfigs[3];
+        }
+        if ($unitRow) {
+            $activeConfig['unit_id'] = (int)$unitRow['id'];
+            $activeConfig['name'] = $unitRow['name'];
         }
 
-        $activeConfig = $unitConfigs[$selectedUnitId] ?? $unitConfigs[3];
-
         $savedTargets = Database::fetchAll(
-            "SELECT * FROM tahfidz_targets WHERE academic_year_id = ? AND target_for = 'Siswa' AND (unit_id = ? OR unit_id = ?)",
-            [$taId, $selectedUnitId, ($selectedUnitId === 2 ? 1 : $selectedUnitId)]
+            "SELECT * FROM tahfidz_targets WHERE academic_year_id = ? AND target_for = 'Siswa' AND unit_id = ?",
+            [$taId, $selectedUnitId]
         );
 
         $targetsByGrade = [];
@@ -1375,15 +1701,14 @@ class TahfidzController extends Controller {
             $targetsByGrade[$st['grade_or_employee_id']] = $st;
         }
 
-        $allUnits = Database::fetchAll("SELECT id, code, name FROM units ORDER BY id ASC");
-
         $this->view('tahfidz/target_siswa', [
             'pageTitle'      => 'Target Tahunan Capaian Tahfidz Santri',
             'activeConfig'   => $activeConfig,
             'selectedUnitId' => $selectedUnitId,
             'userUnitId'     => $userUnitId,
             'targetsByGrade' => $targetsByGrade,
-            'allUnits'       => $allUnits,
+            'allUnits'       => $allowedUnits,
+            'canSwitchUnit'  => $canSwitchUnit,
             'isExecutive'    => $isExecutive
         ]);
     }
@@ -1391,7 +1716,19 @@ class TahfidzController extends Controller {
     public function saveTargetSiswa(): void {
         $this->requireRole(['koor_tahfidz', 'kepala_sekolah', 'deputi_pendidikan', 'direktur_pendidikan', 'operator_yayasan']);
         $taId = Auth::academicYearId();
+        $activeRole = Auth::activeRoleName();
         $unitId = (int)($_POST['unit_id'] ?? Auth::unitId());
+
+        if (in_array($activeRole, ['koor_tahfidz', 'kepala_sekolah'], true)) {
+            $unitId = (int)Auth::unitId();
+        } elseif ($activeRole === 'deputi_pendidikan') {
+            $deputiUnitIds = array_map('intval', DeputiController::getDeputiUnitIds((int)Auth::id()));
+            if (!in_array($unitId, $deputiUnitIds, true)) {
+                $this->setFlash('danger', 'Akses ditolak: Anda hanya dapat mengubah target tahfidz unit binaan Anda.');
+                $this->redirect(Auth::baseUrl() . '/tahfidz/target-siswa');
+                return;
+            }
+        }
         $grades = $_POST['grades'] ?? [];
 
         if (is_array($grades)) {

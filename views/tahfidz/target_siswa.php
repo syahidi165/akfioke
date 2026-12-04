@@ -21,22 +21,15 @@ $grades = $activeConfig['grades'] ?? [];
             </p>
         </div>
         
-        <?php if (!empty($isExecutive) || count($allUnits ?? []) > 1): ?>
-            <div style="display: flex; gap: 8px; align-items: center;">
+        <?php if (!empty($canSwitchUnit) && count($allUnits ?? []) > 1): ?>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                 <span style="font-size: 0.8125rem; color: var(--text-muted, #64748b); font-weight: 500;">Pilih Satuan:</span>
-                <div class="btn-group" style="display: flex; gap: 4px;">
-                    <a href="<?= $baseUrl ?>/tahfidz/target-siswa?unit_id=2" class="btn btn-sm <?= ($selectedUnitId == 2 || $selectedUnitId == 1) ? 'btn-primary' : 'btn-secondary' ?>">
-                        KB &amp; TK
-                    </a>
-                    <a href="<?= $baseUrl ?>/tahfidz/target-siswa?unit_id=3" class="btn btn-sm <?= ($selectedUnitId == 3) ? 'btn-primary' : 'btn-secondary' ?>">
-                        SD (Kls 1-6)
-                    </a>
-                    <a href="<?= $baseUrl ?>/tahfidz/target-siswa?unit_id=4" class="btn btn-sm <?= ($selectedUnitId == 4) ? 'btn-primary' : 'btn-secondary' ?>">
-                        SMP (Kls 1-3)
-                    </a>
-                    <a href="<?= $baseUrl ?>/tahfidz/target-siswa?unit_id=5" class="btn btn-sm <?= ($selectedUnitId == 5) ? 'btn-primary' : 'btn-secondary' ?>">
-                        SMA (Kls 1-3)
-                    </a>
+                <div class="btn-group" style="display: flex; gap: 4px; flex-wrap: wrap;">
+                    <?php foreach ($allUnits as $u): ?>
+                        <a href="<?= $baseUrl ?>/tahfidz/target-siswa?unit_id=<?= (int)$u['id'] ?>" class="btn btn-sm <?= ((int)$selectedUnitId === (int)$u['id']) ? 'btn-primary' : 'btn-secondary' ?>">
+                            <?= SecurityHelper::escape($u['code'] ?: $u['name']) ?>
+                        </a>
+                    <?php endforeach; ?>
                 </div>
             </div>
         <?php endif; ?>
