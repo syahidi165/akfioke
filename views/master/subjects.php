@@ -594,7 +594,7 @@ foreach ($assignments as $asg) {
                         <option value="">Semua Jenis Mapel</option>
                         <option value="Umum">Umum</option>
                         <option value="Diniyah">Diniyah</option>
-                        <option value="Tahfidz">Tahfidz</option>
+                        <option value="Tahfidz">Tahfidz / TAHTA (Tahfidz &amp; Tahsin)</option>
                         <option value="Tahsin">Tahsin</option>
                         <option value="Baca Latin">Baca Latin</option>
                         <option value="National Kurikulum">National Kurikulum</option>
@@ -661,13 +661,14 @@ foreach ($assignments as $asg) {
                                 <th>Mata Pelajaran</th>
                                 <th>Kategori</th>
                                 <th>Kelas Diajar</th>
+                                <th style="min-width: 210px;">KPI Kelas</th>
                                 <th style="width: 140px; text-align: center;">Aksi</th>
                             </tr>
                         </thead>
                         <tbody id="tableAssignmentsBody">
                             <?php if (empty($assignments)): ?>
                                 <tr>
-                                    <td colspan="6" style="text-align: center; padding: 36px; color: var(--text-muted, #64748b);">
+                                    <td colspan="7" style="text-align: center; padding: 36px; color: var(--text-muted, #64748b);">
                                         Belum ada guru yang ditugaskan mengampu mata pelajaran di kelas manapun.
                                     </td>
                                 </tr>
@@ -705,6 +706,41 @@ foreach ($assignments as $asg) {
                                             <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: #0f766e; background: rgba(13, 148, 136, 0.08); padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(13, 148, 136, 0.2);">
                                                 <i class="fa-solid fa-door-open"></i> <?= SecurityHelper::escape($asg['class_name']) ?>
                                             </span>
+                                        </td>
+                                        <td>
+                                            <?php
+                                                $asgSubText = strtoupper(trim(($asg['subject_name'] ?? '') . ' ' . ($asg['subject_code'] ?? '')));
+                                                $asgIsTahta = str_contains($asgSubText, 'TAHTA') || (str_contains($asgSubText, 'TAHFIDZ') && str_contains($asgSubText, 'TAHSIN'));
+                                                $ovK = $asg['override_kpi_category'] ?? '';
+                                                $ovKT = $asg['override_kpi_tahsin_category'] ?? '';
+                                            ?>
+                                            <?php if (!empty($kpiStandards)): ?>
+                                                <?php if ($asgIsTahta): ?>
+                                                    <div style="display:flex; flex-direction:column; gap:4px;">
+                                                        <select class="form-control" style="padding:2px 6px; font-size:0.75rem; height:auto;" onchange="updateAssignmentKpi(<?= (int)$asg['id'] ?>, this.value, 'default')">
+                                                            <option value="" <?= $ovK === '' ? 'selected' : '' ?>>Tahfidz: (Default)</option>
+                                                            <?php foreach ($kpiStandards as $ks): ?>
+                                                                <option value="<?= SecurityHelper::escape($ks['kpi_category']) ?>" <?= $ovK === $ks['kpi_category'] ? 'selected' : '' ?>>Tahfidz: <?= SecurityHelper::escape($ks['kpi_category']) ?> (KKM <?= (int)$ks['kkm_score'] ?>)</option>
+                                                            <?php endforeach; ?>
+                                                        </select>
+                                                        <select class="form-control" style="padding:2px 6px; font-size:0.75rem; height:auto;" onchange="updateAssignmentKpi(<?= (int)$asg['id'] ?>, this.value, 'tahsin')">
+                                                            <option value="" <?= $ovKT === '' ? 'selected' : '' ?>>Tahsin: (Default)</option>
+                                                            <?php foreach ($kpiStandards as $ks): ?>
+                                                                <option value="<?= SecurityHelper::escape($ks['kpi_category']) ?>" <?= $ovKT === $ks['kpi_category'] ? 'selected' : '' ?>>Tahsin: <?= SecurityHelper::escape($ks['kpi_category']) ?> (KKM <?= (int)$ks['kkm_score'] ?>)</option>
+                                                            <?php endforeach; ?>
+                                                        </select>
+                                                    </div>
+                                                <?php else: ?>
+                                                    <select class="form-control" style="padding:2px 6px; font-size:0.75rem; height:auto;" onchange="updateAssignmentKpi(<?= (int)$asg['id'] ?>, this.value, 'default')">
+                                                        <option value="" <?= $ovK === '' ? 'selected' : '' ?>>Ikut Default</option>
+                                                        <?php foreach ($kpiStandards as $ks): ?>
+                                                            <option value="<?= SecurityHelper::escape($ks['kpi_category']) ?>" <?= $ovK === $ks['kpi_category'] ? 'selected' : '' ?>><?= SecurityHelper::escape($ks['kpi_category']) ?> (KKM <?= (int)$ks['kkm_score'] ?>)</option>
+                                                        <?php endforeach; ?>
+                                                    </select>
+                                                <?php endif; ?>
+                                            <?php else: ?>
+                                                <span style="font-size:0.78rem; color:#94a3b8;">-</span>
+                                            <?php endif; ?>
                                         </td>
                                         <td style="text-align: center;">
                                             <?php if ($canEdit): ?>
@@ -923,7 +959,7 @@ foreach ($assignments as $asg) {
                     <select name="type" id="sub_type" class="form-control" required>
                         <option value="Umum">Umum</option>
                         <option value="Diniyah">Diniyah</option>
-                        <option value="Tahfidz">Tahfidz</option>
+                        <option value="Tahfidz">Tahfidz / TAHTA (Tahfidz &amp; Tahsin)</option>
                         <option value="Tahsin">Tahsin</option>
                         <option value="Baca Latin">Baca Latin (Khusus TK)</option>
                         <option value="National Kurikulum">National Kurikulum (Khusus TK)</option>
@@ -964,8 +1000,27 @@ foreach ($assignments as $asg) {
             </div>
             <div class="modal-body">
                 <div class="form-group" style="margin-bottom: 16px;">
-                    <label class="form-label" style="font-weight: 600;">Pilih Guru Pengampu <span style="color: #ef4444;">*</span></label>
-                    <select name="employee_id" class="form-control" required>
+                    <label class="form-label" style="font-weight: 600;">Mata Pelajaran <span style="color: #ef4444;">*</span></label>
+                    <select name="subject_id" id="assign_subject_id" class="form-control" required onchange="updateAssignModalTahtaState()">
+                        <option value="">-- Pilih Mata Pelajaran --</option>
+                        <?php foreach ($subjects as $s): ?>
+                            <option value="<?= $s['id'] ?>"><?= SecurityHelper::escape($s['name']) ?> (<?= SecurityHelper::escape($s['code']) ?> - <?= SecurityHelper::escape($s['type']) ?>)</option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="form-group" style="margin-bottom: 16px;">
+                    <label class="form-label" style="font-weight: 600;">Kelas yang Diajar <span style="color: #ef4444;">*</span></label>
+                    <select name="class_id" id="assign_class_id" class="form-control" required onchange="updateAssignModalTahtaState()">
+                        <option value="">-- Pilih Kelas --</option>
+                        <?php foreach ($classes as $c): ?>
+                            <option value="<?= $c['id'] ?>"><?= SecurityHelper::escape($c['name']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div id="assignHalaqahInfo" style="display:none; background:#f0fdfa; border:1px solid #99f6e4; border-radius:8px; padding:10px 12px; margin-bottom:14px; font-size:0.82rem; color:#0f766e;"></div>
+                <div class="form-group" style="margin-bottom: 16px;" id="assignTeacherWrap">
+                    <label class="form-label" style="font-weight: 600;">Pilih Guru Pengampu <span id="assignTeacherReq" style="color: #ef4444;">*</span></label>
+                    <select name="employee_id" id="assign_employee_id" class="form-control" required>
                         <option value="">-- Pilih Guru Pengampu --</option>
                         <?php foreach ($teachers as $t): ?>
                             <?php $isCross = !empty($t['emp_unit_id']) && (int)$t['emp_unit_id'] !== (int)$unitId; ?>
@@ -975,24 +1030,32 @@ foreach ($assignments as $asg) {
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="form-group" style="margin-bottom: 16px;">
-                    <label class="form-label" style="font-weight: 600;">Mata Pelajaran <span style="color: #ef4444;">*</span></label>
-                    <select name="subject_id" class="form-control" required>
-                        <option value="">-- Pilih Mata Pelajaran --</option>
-                        <?php foreach ($subjects as $s): ?>
-                            <option value="<?= $s['id'] ?>"><?= SecurityHelper::escape($s['name']) ?> (<?= SecurityHelper::escape($s['code']) ?> - <?= SecurityHelper::escape($s['type']) ?>)</option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                <div class="form-group" style="margin-bottom: 16px;">
-                    <label class="form-label" style="font-weight: 600;">Kelas yang Diajar <span style="color: #ef4444;">*</span></label>
-                    <select name="class_id" class="form-control" required>
-                        <option value="">-- Pilih Kelas --</option>
-                        <?php foreach ($classes as $c): ?>
-                            <option value="<?= $c['id'] ?>"><?= SecurityHelper::escape($c['name']) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
+                <?php if (!empty($kpiStandards)): ?>
+                    <div id="assignKpiGroup" style="display:grid; grid-template-columns:1fr; gap:10px; margin-bottom:6px;">
+                        <div class="form-group" style="margin:0;">
+                            <label class="form-label" id="assignKpiLabel" style="font-weight: 600; font-size:0.84rem;">Standar KPI Kelas (Opsional)</label>
+                            <select name="deputi_kpi_category" id="assign_kpi_default" class="form-control">
+                                <option value="">-- Ikut Default Mapel --</option>
+                                <?php foreach ($kpiStandards as $ks): ?>
+                                    <option value="<?= SecurityHelper::escape($ks['kpi_category']) ?>">
+                                        <?= SecurityHelper::escape($ks['kpi_category']) ?> (KKM <?= (int)$ks['kkm_score'] ?>)
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="form-group" id="assignKpiTahsinWrap" style="margin:0; display:none;">
+                            <label class="form-label" style="font-weight: 600; font-size:0.84rem; color:#0f766e;">KPI Tahsin Kelas (Opsional)</label>
+                            <select name="deputi_kpi_tahsin_category" id="assign_kpi_tahsin" class="form-control">
+                                <option value="">-- Ikut Default Tahsin --</option>
+                                <?php foreach ($kpiStandards as $ks): ?>
+                                    <option value="<?= SecurityHelper::escape($ks['kpi_category']) ?>">
+                                        Tahsin: <?= SecurityHelper::escape($ks['kpi_category']) ?> (KKM <?= (int)$ks['kkm_score'] ?>)
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                    </div>
+                <?php endif; ?>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline" onclick="closeAssignModal()">Batal</button>
@@ -1419,7 +1482,7 @@ function renderClassicAssignmentTable() {
     const tbody = document.getElementById('tableAssignmentsBody');
     if (!tbody) return;
     if (!POS_DATA.assignments.length) {
-        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:36px; color:#64748b;">Belum ada guru yang ditugaskan mengampu mata pelajaran di kelas manapun.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:36px; color:#64748b;">Belum ada guru yang ditugaskan mengampu mata pelajaran di kelas manapun.</td></tr>';
         return;
     }
     tbody.innerHTML = POS_DATA.assignments.map((asg, idx) => {
@@ -1428,6 +1491,27 @@ function renderClassicAssignmentTable() {
         const actionHtml = POS_DATA.canEdit
             ? `<button type="button" class="btn btn-outline btn-sm" style="color:#ef4444; border-color:rgba(239,68,68,0.3);" onclick="handleUnassign(${Number(asg.id)})"><i class="fa-solid fa-user-minus"></i> Unassign</button>`
             : '-';
+        const subText = ((asg.subject_name || '') + ' ' + (asg.subject_code || '')).toUpperCase();
+        const isTahta = subText.includes('TAHTA') || (subText.includes('TAHFIDZ') && subText.includes('TAHSIN'));
+        const ovK = asg.override_kpi_category || '';
+        const ovKT = asg.override_kpi_tahsin_category || '';
+        let kpiCellHtml = '<span style="font-size:0.78rem; color:#94a3b8;">-</span>';
+        if (POS_DATA.kpiStandards && POS_DATA.kpiStandards.length > 0) {
+            if (isTahta) {
+                const tOpts = [`<option value=""${ovK === '' ? ' selected' : ''}>Tahfidz: (Default)</option>`]
+                    .concat(POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}"${ovK === k.kpi_category ? ' selected' : ''}>Tahfidz: ${esc(k.kpi_category)} (KKM ${parseInt(k.kkm_score, 10)})</option>`)).join('');
+                const thOpts = [`<option value=""${ovKT === '' ? ' selected' : ''}>Tahsin: (Default)</option>`]
+                    .concat(POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}"${ovKT === k.kpi_category ? ' selected' : ''}>Tahsin: ${esc(k.kpi_category)} (KKM ${parseInt(k.kkm_score, 10)})</option>`)).join('');
+                kpiCellHtml = `<div style="display:flex; flex-direction:column; gap:4px;">
+                    <select class="form-control" style="padding:2px 6px; font-size:0.75rem; height:auto;" onchange="updateAssignmentKpi(${Number(asg.id)}, this.value, 'default')">${tOpts}</select>
+                    <select class="form-control" style="padding:2px 6px; font-size:0.75rem; height:auto;" onchange="updateAssignmentKpi(${Number(asg.id)}, this.value, 'tahsin')">${thOpts}</select>
+                </div>`;
+            } else {
+                const opts = [`<option value=""${ovK === '' ? ' selected' : ''}>Ikut Default</option>`]
+                    .concat(POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}"${ovK === k.kpi_category ? ' selected' : ''}>${esc(k.kpi_category)} (KKM ${parseInt(k.kkm_score, 10)})</option>`)).join('');
+                kpiCellHtml = `<select class="form-control" style="padding:2px 6px; font-size:0.75rem; height:auto;" onchange="updateAssignmentKpi(${Number(asg.id)}, this.value, 'default')">${opts}</select>`;
+            }
+        }
         return `<tr class="asg-row">
             <td style="text-align:center;">${idx + 1}</td>
             <td>
@@ -1440,6 +1524,7 @@ function renderClassicAssignmentTable() {
             </td>
             <td><span class="badge ${typeBadgeClass(asg.subject_type)}">${esc(asg.subject_type)}</span></td>
             <td><span style="display:inline-flex; align-items:center; gap:6px; font-weight:600; color:#0f766e; background:rgba(13,148,136,0.08); padding:4px 10px; border-radius:6px; border:1px solid rgba(13,148,136,0.2);"><i class="fa-solid fa-door-open"></i> ${esc(asg.class_name)}</span></td>
+            <td>${kpiCellHtml}</td>
             <td style="text-align:center;">${actionHtml}</td>
         </tr>`;
     }).join('');
@@ -2307,9 +2392,45 @@ function filterAssignments() {
 
 function openAssignModal() {
     document.getElementById('assignModal')?.classList.add('active');
+    updateAssignModalTahtaState();
 }
 function closeAssignModal() {
     document.getElementById('assignModal')?.classList.remove('active');
+}
+function updateAssignModalTahtaState() {
+    const subId = Number(document.getElementById('assign_subject_id')?.value || 0);
+    const clsId = Number(document.getElementById('assign_class_id')?.value || 0);
+    const sub = POS_DATA.subjects.find(s => Number(s.id) === subId);
+    const subTxt = sub ? ((sub.name || '') + ' ' + (sub.code || '')).toUpperCase() : '';
+    const isTahta = subTxt.includes('TAHTA') || (subTxt.includes('TAHFIDZ') && subTxt.includes('TAHSIN'));
+    const hList = (clsId > 0 && POS_DATA.halaqahByClass && POS_DATA.halaqahByClass[clsId]) ? POS_DATA.halaqahByClass[clsId] : [];
+
+    const infoEl = document.getElementById('assignHalaqahInfo');
+    const empSel = document.getElementById('assign_employee_id');
+    const reqStar = document.getElementById('assignTeacherReq');
+    const kpiLabel = document.getElementById('assignKpiLabel');
+    const tahsinWrap = document.getElementById('assignKpiTahsinWrap');
+
+    if (kpiLabel) {
+        kpiLabel.textContent = isTahta ? 'KPI Tahfidz Kelas (Opsional)' : 'Standar KPI Kelas (Opsional)';
+    }
+    if (tahsinWrap) {
+        tahsinWrap.style.display = isTahta ? 'block' : 'none';
+    }
+
+    if (isTahta && hList.length > 0) {
+        if (infoEl) {
+            infoEl.style.display = 'block';
+            infoEl.innerHTML = `<strong><i class="fa-solid fa-link"></i> Auto Halaqah (${hList.length} Guru)</strong> akan ditarik otomatis dari Koordinator Tahfidz:<br>` +
+                hList.map(h => `<span style="display:inline-block; background:#fff; border:1px solid #99f6e4; border-radius:4px; padding:1px 6px; margin:3px 4px 0 0; font-weight:600;">${esc(h.teacher_name)}</span>`).join('');
+        }
+        if (empSel) empSel.removeAttribute('required');
+        if (reqStar) reqStar.style.display = 'none';
+    } else {
+        if (infoEl) infoEl.style.display = 'none';
+        if (empSel) empSel.setAttribute('required', 'required');
+        if (reqStar) reqStar.style.display = 'inline';
+    }
 }
 
 function openSubjectModal() {

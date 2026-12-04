@@ -5261,14 +5261,42 @@ class MasterController extends Controller {
 
     public function assignTeacherSubject(): void {
         $this->requireRole(['operator_sekolah', 'operator_yayasan']);
+        self::ensureTeacherSubjectKpiColumn();
         $unitId = Auth::hasRole('operator_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());
         $employeeId = (int)($_POST['employee_id'] ?? 0);
         $subjectId = (int)($_POST['subject_id'] ?? 0);
         $classId = (int)($_POST['class_id'] ?? 0);
+        $kpiRaw = trim((string)($_POST['deputi_kpi_category'] ?? ''));
+        $kpiTahsinRaw = trim((string)($_POST['deputi_kpi_tahsin_category'] ?? ''));
+        $kpiVal = $kpiRaw !== '' ? $kpiRaw : null;
+        $kpiTahsinVal = $kpiTahsinRaw !== '' ? $kpiTahsinRaw : null;
         $taId = Auth::academicYearId();
 
-        if ($employeeId && $subjectId && $classId) {
+        if ($subjectId && $classId) {
             self::ensureUserRolesUnitColumn();
+            $sub = Database::fetch("SELECT id, name, code, type FROM subjects WHERE id = ? AND unit_id = ?", [$subjectId, $unitId]);
+            $cls = Database::fetch("SELECT id, name FROM classes WHERE id = ? AND unit_id = ?", [$classId, $unitId]);
+
+            if (!$sub || !$cls) {
+                $this->setFlash('danger', 'Gagal menugaskan: Mata Pelajaran atau Kelas yang dipilih bukan berasal dari unit sekolah Anda.');
+                $this->redirect(Auth::baseUrl() . '/subjects');
+                return;
+            }
+
+            // Coba auto-tarik guru Halaqah jika mapel TAHTA/Tahfidz dan kelas sudah punya Halaqah (tidak wajib pilih guru manual)
+            $syncedRows = $this->syncTahtaAssignmentForClass($unitId, $taId, $sub, $classId, $kpiVal, $kpiTahsinVal);
+            if ($syncedRows !== null) {
+                $this->setFlash('success', "Berhasil menugaskan & menyinkronkan otomatis " . count($syncedRows) . " guru Halaqah ke mapel {$sub['name']} di kelas {$cls['name']}.");
+                $this->redirect(Auth::baseUrl() . '/subjects');
+                return;
+            }
+
+            if (!$employeeId) {
+                $this->setFlash('danger', 'Mohon pilih guru pengampu.');
+                $this->redirect(Auth::baseUrl() . '/subjects');
+                return;
+            }
+
             // Validasi isolasi unit: guru berasal dari unit sekolah ini atau memiliki penugasan lintas unit ke unit ini
             $emp = Database::fetch(
                 "SELECT e.id, e.nama 
@@ -5280,45 +5308,41 @@ class MasterController extends Controller {
                    )",
                 [$employeeId, $unitId, $unitId]
             );
-            $sub = Database::fetch("SELECT id, name, code, type FROM subjects WHERE id = ? AND unit_id = ?", [$subjectId, $unitId]);
-            $cls = Database::fetch("SELECT id, name FROM classes WHERE id = ? AND unit_id = ?", [$classId, $unitId]);
 
-            if (!$emp || !$sub || !$cls) {
-                $this->setFlash('danger', 'Gagal menugaskan: Guru, Mata Pelajaran, atau Kelas yang dipilih bukan berasal dari unit sekolah Anda.');
+            if (!$emp) {
+                $this->setFlash('danger', 'Gagal menugaskan: Guru yang dipilih bukan berasal dari unit sekolah Anda.');
                 $this->redirect(Auth::baseUrl() . '/subjects');
                 return;
             }
 
-            $syncedRows = $this->syncTahtaAssignmentForClass($unitId, $taId, $sub, $classId);
-            if ($syncedRows !== null) {
-                $this->setFlash('success', "Berhasil menugaskan & menyinkronkan otomatis " . count($syncedRows) . " guru Halaqah ke mapel {$sub['name']} di kelas {$cls['name']}.");
-            } else {
-                $existing = Database::fetch(
-                    "SELECT id FROM teacher_subjects WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
-                    [$subjectId, $classId, $taId]
+            $existing = Database::fetch(
+                "SELECT id FROM teacher_subjects WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
+                [$subjectId, $classId, $taId]
+            );
+
+            if ($existing) {
+                Database::execute(
+                    "UPDATE teacher_subjects SET employee_id = ?, deputi_kpi_category = COALESCE(?, deputi_kpi_category) WHERE id = ?",
+                    [$employeeId, $kpiVal, $existing['id']]
                 );
-
-                if ($existing) {
-                    Database::execute("UPDATE teacher_subjects SET employee_id = ? WHERE id = ?", [$employeeId, $existing['id']]);
-                    AuditLog::log('ASSIGN_TEACHER_SUBJECT', 'teacher_subjects', $existing['id'], null, [
-                        'employee' => $emp['nama'],
-                        'subject'  => $sub['name'],
-                        'class'    => $cls['name']
-                    ]);
-                } else {
-                    Database::execute(
-                        "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id) VALUES (?, ?, ?, ?)",
-                        [$employeeId, $subjectId, $classId, $taId]
-                    );
-                    AuditLog::log('ASSIGN_TEACHER_SUBJECT', 'teacher_subjects', Database::lastInsertId(), null, [
-                        'employee' => $emp['nama'],
-                        'subject'  => $sub['name'],
-                        'class'    => $cls['name']
-                    ]);
-                }
-
-                $this->setFlash('success', "Berhasil menugaskan {$emp['nama']} mengampu mapel {$sub['name']} di kelas {$cls['name']}.");
+                AuditLog::log('ASSIGN_TEACHER_SUBJECT', 'teacher_subjects', $existing['id'], null, [
+                    'employee' => $emp['nama'],
+                    'subject'  => $sub['name'],
+                    'class'    => $cls['name']
+                ]);
+            } else {
+                Database::execute(
+                    "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id, deputi_kpi_category) VALUES (?, ?, ?, ?, ?)",
+                    [$employeeId, $subjectId, $classId, $taId, $kpiVal]
+                );
+                AuditLog::log('ASSIGN_TEACHER_SUBJECT', 'teacher_subjects', Database::lastInsertId(), null, [
+                    'employee' => $emp['nama'],
+                    'subject'  => $sub['name'],
+                    'class'    => $cls['name']
+                ]);
             }
+
+            $this->setFlash('success', "Berhasil menugaskan {$emp['nama']} mengampu mapel {$sub['name']} di kelas {$cls['name']}.");
         } else {
             $this->setFlash('danger', 'Mohon lengkapi semua isian penugasan guru, mapel, dan kelas.');
         }
@@ -5402,7 +5426,7 @@ class MasterController extends Controller {
     /**
      * Sinkronkan seluruh guru Halaqah Koordinator Tahfidz ke teacher_subjects bila mapel adalah TAHTA/Tahfidz/Tahsin dan kelas memiliki halaqah.
      */
-    private function syncTahtaAssignmentForClass(int $unitId, int $taId, array $sub, int $classId, ?string $kpiOverride = null): ?array {
+    private function syncTahtaAssignmentForClass(int $unitId, int $taId, array $sub, int $classId, ?string $kpiOverride = null, ?string $kpiTahsinOverride = null): ?array {
         if (!TahfidzController::isTahtaOrTahfidzSubject($sub)) {
             return null;
         }
@@ -5423,7 +5447,6 @@ class MasterController extends Controller {
              WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
             [$subjectId, $classId, $taId]
         );
-        $kpiTahsinOverride = null;
         foreach ($existingRows as $er) {
             if ($kpiOverride === null && !empty($er['deputi_kpi_category'])) {
                 $kpiOverride = $er['deputi_kpi_category'];
