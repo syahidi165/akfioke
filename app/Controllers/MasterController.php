@@ -4196,41 +4196,47 @@ class MasterController extends Controller {
         $studentClassId = (int)($student['class_id'] ?? 0);
         $studentUnitId = (int)($student['unit_id'] ?? 3);
         $classSubjects = [];
-        if ($studentClassId > 0) {
-            self::ensureTeacherSubjectKpiColumn();
-            $classSubjects = Database::fetchAll(
-                "SELECT DISTINCT sub.id, sub.name, sub.code,
-                        COALESCE(dks.kkm_score, 75) AS kkm_score
-                 FROM teacher_subjects ts
-                 JOIN subjects sub ON ts.subject_id = sub.id
-                 LEFT JOIN deputi_kpi_standards dks
-                   ON dks.unit_id = sub.unit_id
-                  AND dks.academic_year_id = ts.academic_year_id
-                  AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category, '')))
-                 WHERE ts.class_id = ? AND ts.academic_year_id = ?
-                 ORDER BY sub.type ASC, sub.name ASC",
-                [$studentClassId, $selectedTaId]
-            );
-        }
-        if (empty($classSubjects)) {
-            $classSubjects = Database::fetchAll(
-                "SELECT sub.id, sub.name, sub.code, COALESCE(dks.kkm_score, 75) AS kkm_score
-                 FROM subjects sub
-                 LEFT JOIN deputi_kpi_standards dks
-                   ON dks.unit_id = sub.unit_id AND dks.academic_year_id = ?
-                  AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(sub.deputi_kpi_category, '')))
-                 WHERE sub.unit_id = ?
-                 ORDER BY sub.type ASC, sub.name ASC",
-                [$selectedTaId, $studentUnitId]
-            );
+        try {
+            if ($studentClassId > 0) {
+                self::ensureTeacherSubjectKpiColumn();
+                $classSubjects = Database::fetchAll(
+                    "SELECT DISTINCT sub.id, sub.name, sub.code, sub.type,
+                            COALESCE(dks.kkm_score, 75) AS kkm_score
+                     FROM teacher_subjects ts
+                     JOIN subjects sub ON ts.subject_id = sub.id
+                     LEFT JOIN deputi_kpi_standards dks
+                       ON dks.unit_id = sub.unit_id
+                      AND dks.academic_year_id = ts.academic_year_id
+                      AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category, '')))
+                     WHERE ts.class_id = ? AND ts.academic_year_id = ?
+                     ORDER BY sub.type ASC, sub.name ASC",
+                    [$studentClassId, $selectedTaId]
+                );
+            }
+            if (empty($classSubjects)) {
+                $classSubjects = Database::fetchAll(
+                    "SELECT sub.id, sub.name, sub.code, sub.type, COALESCE(dks.kkm_score, 75) AS kkm_score
+                     FROM subjects sub
+                     LEFT JOIN deputi_kpi_standards dks
+                       ON dks.unit_id = sub.unit_id AND dks.academic_year_id = ?
+                      AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(sub.deputi_kpi_category, '')))
+                     WHERE sub.unit_id = ?
+                     ORDER BY sub.type ASC, sub.name ASC",
+                    [$selectedTaId, $studentUnitId]
+                );
+            }
+        } catch (\Throwable $e) {
+            $classSubjects = [];
         }
 
         $hasHalaqahEntries = isset($subjectStats['halaqah_tahfidz']) || isset($subjectStats['halaqah_tahsin']);
+        $seenClassSubIds = [];
         foreach ($classSubjects as $csSub) {
             $csId = (int)$csSub['id'];
-            if (isset($subjectStats[$csId])) {
+            if (isset($seenClassSubIds[$csId]) || isset($subjectStats[$csId])) {
                 continue;
             }
+            $seenClassSubIds[$csId] = true;
             $txt = strtoupper(trim(($csSub['name'] ?? '') . ' ' . ($csSub['code'] ?? '')));
             $isCombinedTahta = str_contains($txt, 'TAHTA') || (str_contains($txt, 'TAHFIDZ') && str_contains($txt, 'TAHSIN'));
             if ($isCombinedTahta && $hasHalaqahEntries) {
