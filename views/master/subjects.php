@@ -1342,6 +1342,7 @@ function switchTab(tab) {
         btnAssign.className = 'btn btn-outline btn-sm';
         btnMaster.className = 'btn btn-primary btn-sm';
         if (POS_DATA.canEdit) renderKpiBoard();
+        renderClassicMasterTable();
     }
 }
 
@@ -1380,6 +1381,7 @@ function setMasterViewMode(mode) {
         table.style.display = '';
         btnB.classList.remove('active');
         btnT.classList.add('active');
+        renderClassicMasterTable();
     }
 }
 
@@ -1518,34 +1520,113 @@ function renderClassicAssignmentTable() {
     filterAssignments();
 }
 
+function isTahtaSubjectObj(s) {
+    const txt = ((s?.name || '') + ' ' + (s?.code || '')).toUpperCase();
+    return txt.includes('TAHTA') || (txt.includes('TAHFIDZ') && txt.includes('TAHSIN'));
+}
+
+function buildSubjectKpiIndex() {
+    const map = {};
+    (POS_DATA.assignments || []).forEach(a => {
+        const sid = Number(a.subject_id);
+        if (!sid) return;
+        if (!map[sid]) {
+            map[sid] = {
+                uniqueClassIds: new Set(),
+                classesMap: {},
+                byKpi: {},
+                hasAnyClassKpi: false
+            };
+        }
+        const entry = map[sid];
+        const cid = Number(a.class_id);
+        const cname = a.class_name || ('Kelas #' + cid);
+        entry.uniqueClassIds.add(cid);
+
+        if (!entry.classesMap[cid]) {
+            entry.classesMap[cid] = {
+                name: cname,
+                ovDef: a.override_kpi_category || '',
+                ovTahsin: a.override_kpi_tahsin_category || ''
+            };
+        } else {
+            if (a.override_kpi_category) entry.classesMap[cid].ovDef = a.override_kpi_category;
+            if (a.override_kpi_tahsin_category) entry.classesMap[cid].ovTahsin = a.override_kpi_tahsin_category;
+        }
+    });
+
+    Object.values(map).forEach(entry => {
+        Object.values(entry.classesMap).forEach(cls => {
+            if (cls.ovDef) {
+                if (!entry.byKpi[cls.ovDef]) {
+                    entry.byKpi[cls.ovDef] = { defaultClasses: new Set(), tahsinClasses: new Set() };
+                }
+                entry.byKpi[cls.ovDef].defaultClasses.add(cls.name);
+                entry.hasAnyClassKpi = true;
+            }
+            if (cls.ovTahsin) {
+                if (!entry.byKpi[cls.ovTahsin]) {
+                    entry.byKpi[cls.ovTahsin] = { defaultClasses: new Set(), tahsinClasses: new Set() };
+                }
+                entry.byKpi[cls.ovTahsin].tahsinClasses.add(cls.name);
+                entry.hasAnyClassKpi = true;
+            }
+        });
+    });
+
+    return map;
+}
+
 function renderClassicMasterTable() {
     const tbody = document.getElementById('tableMasterBody');
     if (!tbody) return;
     if (!POS_DATA.subjects.length) return;
     const kpiMap = {};
     POS_DATA.kpiStandards.forEach(k => { kpiMap[k.kpi_category] = k; });
-    const usage = {};
-    POS_DATA.assignments.forEach(a => { usage[a.subject_id] = (usage[a.subject_id] || 0) + 1; });
+    const kpiIndex = buildSubjectKpiIndex();
 
     tbody.innerHTML = POS_DATA.subjects.map(sub => {
-        const u = usage[sub.id] || 0;
-        let kpiBadge = '';
+        const info = kpiIndex[Number(sub.id)] || { uniqueClassIds: new Set(), classesMap: {}, byKpi: {}, hasAnyClassKpi: false };
+        const u = info.uniqueClassIds.size;
+        const isTahta = isTahtaSubjectObj(sub);
+        const badges = [];
+
         if (sub.deputi_kpi_category) {
             const std = kpiMap[sub.deputi_kpi_category];
+            const defPrefix = isTahta ? 'Default Tahfidz: ' : (info.hasAnyClassKpi ? 'Default: ' : '');
             if (std) {
-                kpiBadge = `<span class="badge" style="background:#f5f3ff; color:#7c3aed; font-size:11px; margin-top:3px; display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:6px;"><i class="fa-solid fa-bullseye"></i> ${esc(sub.deputi_kpi_category)} <span style="font-weight:500; color:#6b21a8; font-size:10px;">(KKM: ${parseInt(std.kkm_score, 10)}, Lulus: ${parseInt(std.target_achievement_pct, 10)}%)</span></span>`;
+                badges.push(`<span class="badge" style="background:#f5f3ff; color:#7c3aed; font-size:11px; display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:6px;"><i class="fa-solid fa-bullseye"></i> ${defPrefix}${esc(sub.deputi_kpi_category)} <span style="font-weight:500; color:#6b21a8; font-size:10px;">(KKM: ${parseInt(std.kkm_score, 10)}, Lulus: ${parseInt(std.target_achievement_pct, 10)}%)</span></span>`);
             } else {
-                kpiBadge = `<span class="badge" style="background:#fffbeb; color:#b45309; font-size:10px; margin-top:3px; display:inline-block;"><i class="fa-solid fa-triangle-exclamation"></i> ${esc(sub.deputi_kpi_category)} (Standar Belum Diset)</span>`;
+                badges.push(`<span class="badge" style="background:#fffbeb; color:#b45309; font-size:10px; display:inline-flex; align-items:center; gap:4px;"><i class="fa-solid fa-triangle-exclamation"></i> ${defPrefix}${esc(sub.deputi_kpi_category)} (Standar Belum Diset)</span>`);
             }
         }
-        if (sub.deputi_kpi_tahsin_category) {
+        if (isTahta && sub.deputi_kpi_tahsin_category) {
             const stdT = kpiMap[sub.deputi_kpi_tahsin_category];
             if (stdT) {
-                kpiBadge += ` <span class="badge" style="background:#f0fdfa; color:#0f766e; font-size:11px; margin-top:3px; display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:6px; border:1px solid #99f6e4;"><i class="fa-solid fa-bullseye"></i> Tahsin: ${esc(sub.deputi_kpi_tahsin_category)} <span style="font-weight:500; font-size:10px;">(KKM: ${parseInt(stdT.kkm_score, 10)})</span></span>`;
+                badges.push(`<span class="badge" style="background:#f0fdfa; color:#0f766e; font-size:11px; display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:6px; border:1px solid #99f6e4;"><i class="fa-solid fa-bullseye"></i> Default Tahsin: ${esc(sub.deputi_kpi_tahsin_category)} <span style="font-weight:500; font-size:10px;">(KKM: ${parseInt(stdT.kkm_score, 10)})</span></span>`);
             } else {
-                kpiBadge += ` <span class="badge" style="background:#fffbeb; color:#b45309; font-size:10px; margin-top:3px; display:inline-block;"><i class="fa-solid fa-triangle-exclamation"></i> Tahsin: ${esc(sub.deputi_kpi_tahsin_category)}</span>`;
+                badges.push(`<span class="badge" style="background:#fffbeb; color:#b45309; font-size:10px; display:inline-flex; align-items:center; gap:4px;"><i class="fa-solid fa-triangle-exclamation"></i> Default Tahsin: ${esc(sub.deputi_kpi_tahsin_category)}</span>`);
             }
         }
+
+        Object.entries(info.byKpi).forEach(([kpiName, kEntry]) => {
+            const std = kpiMap[kpiName];
+            const kkmInfo = std ? ` <span style="font-weight:500; font-size:10px;">(KKM: ${parseInt(std.kkm_score, 10)})</span>` : '';
+            if (kEntry.defaultClasses.size > 0) {
+                const clsList = Array.from(kEntry.defaultClasses).join(', ');
+                const prefix = isTahta ? 'Tahfidz: ' : 'Per Kelas: ';
+                badges.push(`<span class="badge" style="background:#eef2ff; color:#4338ca; border:1px solid #c7d2fe; font-size:11px; display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:6px;"><i class="fa-solid fa-layer-group"></i> ${prefix}${esc(kpiName)}${kkmInfo} <span style="color:#475569; font-weight:600;">(${esc(clsList)})</span></span>`);
+            }
+            if (isTahta && kEntry.tahsinClasses.size > 0) {
+                const clsListT = Array.from(kEntry.tahsinClasses).join(', ');
+                badges.push(`<span class="badge" style="background:#f0fdfa; color:#0f766e; border:1px solid #99f6e4; font-size:11px; display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:6px;"><i class="fa-solid fa-layer-group"></i> Tahsin: ${esc(kpiName)}${kkmInfo} <span style="color:#475569; font-weight:600;">(${esc(clsListT)})</span></span>`);
+            }
+        });
+
+        const kpiBadgesHtml = badges.length > 0
+            ? `<div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center; margin-top:4px;">${badges.join('')}</div>`
+            : '';
+
         const editBtn = POS_DATA.canEdit
             ? `<div style="display:inline-flex; gap:4px;">
                 <button type="button" class="btn btn-outline btn-sm" onclick='editSubject(${JSON.stringify(sub)})'><i class="fa-solid fa-pen-to-square"></i> Edit</button>
@@ -1559,7 +1640,7 @@ function renderClassicMasterTable() {
             ${checkCell}
             <td><code>${esc(sub.code)}</code></td>
             <td><strong>${esc(sub.name)}</strong></td>
-            <td><span class="badge ${typeBadgeClass(sub.type)}">${esc(sub.type)}</span> ${kpiBadge}</td>
+            <td><span class="badge ${typeBadgeClass(sub.type)}">${esc(sub.type)}</span>${kpiBadgesHtml}</td>
             <td style="text-align:center;">${u > 0 ? `<span class="badge badge-info" style="font-weight:600;">${u} Kelas</span>` : '<span style="font-size:0.8rem; color:#94a3b8;">Belum ada kelas</span>'}</td>
             <td style="text-align:center;">${editBtn}</td>
         </tr>`;
@@ -2197,8 +2278,7 @@ function renderKpiBoard() {
     const typeFilter = document.getElementById('kpiFilterType')?.value || '';
 
     const stdNames = new Set(POS_DATA.kpiStandards.map(k => k.kpi_category));
-    const usage = {};
-    POS_DATA.assignments.forEach(a => { usage[a.subject_id] = (usage[a.subject_id] || 0) + 1; });
+    const kpiIndex = buildSubjectKpiIndex();
 
     const filteredSubjects = POS_DATA.subjects.filter(s => {
         if (typeFilter && s.type !== typeFilter) return false;
@@ -2219,7 +2299,14 @@ function renderKpiBoard() {
         });
     });
 
-    const orphanSubjects = filteredSubjects.filter(s => s.deputi_kpi_category && !stdNames.has(s.deputi_kpi_category));
+    const orphanSubjects = filteredSubjects.filter(s => {
+        const isTahtaSub = isTahtaSubjectObj(s);
+        const info = kpiIndex[Number(s.id)] || { byKpi: {} };
+        const hasMasterOrphan = (s.deputi_kpi_category && !stdNames.has(s.deputi_kpi_category))
+            || (isTahtaSub && s.deputi_kpi_tahsin_category && !stdNames.has(s.deputi_kpi_tahsin_category));
+        const hasClassOrphan = Object.keys(info.byKpi).some(k => !stdNames.has(k));
+        return hasMasterOrphan || hasClassOrphan;
+    });
     if (orphanSubjects.length > 0) {
         columns.push({
             key: '__ORPHAN__',
@@ -2236,42 +2323,95 @@ function renderKpiBoard() {
 
     wrap.innerHTML = columns.map(col => {
         const items = filteredSubjects.filter(s => {
-            const sTxt = ((s.name || '') + ' ' + (s.code || '')).toUpperCase();
-            const isTahtaSub = sTxt.includes('TAHTA') || (sTxt.includes('TAHFIDZ') && sTxt.includes('TAHSIN'));
+            const isTahtaSub = isTahtaSubjectObj(s);
+            const info = kpiIndex[Number(s.id)] || { byKpi: {}, hasAnyClassKpi: false };
             if (col.key === '') {
-                return isTahtaSub ? (!s.deputi_kpi_category && !s.deputi_kpi_tahsin_category) : !s.deputi_kpi_category;
+                const hasMaster = isTahtaSub
+                    ? (!!s.deputi_kpi_category || !!s.deputi_kpi_tahsin_category)
+                    : !!s.deputi_kpi_category;
+                return !hasMaster && !info.hasAnyClassKpi;
             }
             if (col.key === '__ORPHAN__') {
-                return (s.deputi_kpi_category && !stdNames.has(s.deputi_kpi_category))
+                const hasMasterOrphan = (s.deputi_kpi_category && !stdNames.has(s.deputi_kpi_category))
                     || (isTahtaSub && s.deputi_kpi_tahsin_category && !stdNames.has(s.deputi_kpi_tahsin_category));
+                const hasClassOrphan = Object.keys(info.byKpi).some(k => !stdNames.has(k));
+                return hasMasterOrphan || hasClassOrphan;
             }
-            return s.deputi_kpi_category === col.key || (isTahtaSub && s.deputi_kpi_tahsin_category === col.key);
+            const isMasterMatch = s.deputi_kpi_category === col.key || (isTahtaSub && s.deputi_kpi_tahsin_category === col.key);
+            const classEntry = info.byKpi[col.key];
+            const isClassMatch = !!(classEntry && (classEntry.defaultClasses.size > 0 || (isTahtaSub && classEntry.tahsinClasses.size > 0)));
+            return isMasterMatch || isClassMatch;
         });
 
         const cardsHtml = items.map(s => {
-            const u = usage[s.id] || 0;
-            const sTxt = ((s.name || '') + ' ' + (s.code || '')).toUpperCase();
-            const isTahtaSub = sTxt.includes('TAHTA') || (sTxt.includes('TAHFIDZ') && sTxt.includes('TAHSIN'));
-            const kpiControlsHtml = isTahtaSub
-                ? `<div style="margin-top:7px; display:flex; flex-direction:column; gap:4px;">
-                        <select class="form-control" style="padding:3px 6px; font-size:0.73rem; height:auto; border-color:#4f46e5;" onchange="updateSubjectKpi(${Number(s.id)}, this.value, 'default')" title="KPI Tahfidz Default">
-                            <option value="" ${!(s.deputi_kpi_category || '') ? 'selected' : ''}>Tahfidz: -- Tanpa KPI --</option>
-                            ${POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}" ${(s.deputi_kpi_category || '') === k.kpi_category ? 'selected' : ''}>Tahfidz: ${esc(k.kpi_category)}</option>`).join('')}
-                        </select>
-                        <select class="form-control" style="padding:3px 6px; font-size:0.73rem; height:auto; border-color:#0d9488;" onchange="updateSubjectKpi(${Number(s.id)}, this.value, 'tahsin')" title="KPI Tahsin Default">
-                            <option value="" ${!(s.deputi_kpi_tahsin_category || '') ? 'selected' : ''}>Tahsin: -- Tanpa KPI --</option>
-                            ${POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}" ${(s.deputi_kpi_tahsin_category || '') === k.kpi_category ? 'selected' : ''}>Tahsin: ${esc(k.kpi_category)}</option>`).join('')}
-                        </select>
+            const isTahtaSub = isTahtaSubjectObj(s);
+            const info = kpiIndex[Number(s.id)] || { uniqueClassIds: new Set(), classesMap: {}, byKpi: {}, hasAnyClassKpi: false };
+            const u = info.uniqueClassIds.size;
+
+            const isMasterMatch = col.key !== '' && col.key !== '__ORPHAN__' && (s.deputi_kpi_category === col.key || (isTahtaSub && s.deputi_kpi_tahsin_category === col.key));
+            const classEntry = (col.key !== '' && col.key !== '__ORPHAN__') ? info.byKpi[col.key] : null;
+            const isClassMatch = !!(classEntry && (classEntry.defaultClasses.size > 0 || (isTahtaSub && classEntry.tahsinClasses.size > 0)));
+            const isClassMirrorOnly = isClassMatch && !isMasterMatch;
+
+            let unsetClasses = 0;
+            Object.values(info.classesMap).forEach(cls => {
+                if (isTahtaSub) {
+                    const hasTahfidz = !!(cls.ovDef || s.deputi_kpi_category);
+                    const hasTahsin = !!(cls.ovTahsin || s.deputi_kpi_tahsin_category);
+                    if (!hasTahfidz || !hasTahsin) unsetClasses++;
+                } else {
+                    if (!cls.ovDef && !s.deputi_kpi_category) unsetClasses++;
+                }
+            });
+
+            let classBadgesHtml = '';
+            if (isClassMatch && classEntry) {
+                const parts = [];
+                if (classEntry.defaultClasses.size > 0) {
+                    const clsTxt = Array.from(classEntry.defaultClasses).join(', ');
+                    const lbl = isTahtaSub ? 'Tahfidz &bull; Per Kelas: ' : 'Per Kelas: ';
+                    parts.push(`<span class="badge" style="background:#eef2ff; color:#4338ca; border:1px solid #c7d2fe; font-size:10px; font-weight:600; display:inline-block; white-space:normal; text-align:left;"><i class="fa-solid fa-layer-group"></i> ${lbl}${esc(clsTxt)}</span>`);
+                }
+                if (isTahtaSub && classEntry.tahsinClasses.size > 0) {
+                    const clsTxtT = Array.from(classEntry.tahsinClasses).join(', ');
+                    parts.push(`<span class="badge" style="background:#f0fdfa; color:#0f766e; border:1px solid #99f6e4; font-size:10px; font-weight:600; display:inline-block; white-space:normal; text-align:left;"><i class="fa-solid fa-layer-group"></i> Tahsin &bull; Per Kelas: ${esc(clsTxtT)}</span>`);
+                }
+                if (parts.length > 0) {
+                    classBadgesHtml = `<div style="margin-top:6px; display:flex; flex-direction:column; gap:3px;">${parts.join('')}</div>`;
+                }
+            }
+
+            const unsetWarnHtml = (col.key !== '' && unsetClasses > 0)
+                ? `<div style="margin-top:4px; font-size:10px; color:#b45309; background:#fffbeb; border:1px solid #fde68a; border-radius:4px; padding:2px 6px; display:inline-block;"><i class="fa-solid fa-circle-exclamation"></i> ${unsetClasses} kelas belum lengkap KPI</div>`
+                : '';
+
+            const kpiControlsHtml = isClassMirrorOnly
+                ? `<div style="margin-top:7px; padding-top:6px; border-top:1px dashed #cbd5e1; display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                        <span style="font-size:0.71rem; color:#64748b;" title="KPI ini diatur khusus per kelas di Tab 1"><i class="fa-solid fa-lock"></i> Diatur di Tab 1</span>
+                        <button type="button" class="btn btn-outline btn-sm" style="padding:1px 7px; font-size:0.7rem;" onclick="switchTab('assign')">Ubah di Tab 1</button>
                    </div>`
-                : `<div style="margin-top:7px;">
-                        <select class="form-control" style="padding:3px 6px; font-size:0.75rem; height:auto;" onchange="updateSubjectKpi(${Number(s.id)}, this.value, 'default')">
-                            ${kpiSelectOpts.replace(`value="${esc(s.deputi_kpi_category || '')}"`, `value="${esc(s.deputi_kpi_category || '')}" selected`)}
-                        </select>
-                   </div>`;
-            return `<div class="kpi-subject-card"
-                draggable="true"
-                ondragstart="onDragStartKpiSubject(event, ${Number(s.id)})"
-                ondragend="onDragEndAll(event)">
+                : (isTahtaSub
+                    ? `<div style="margin-top:7px; display:flex; flex-direction:column; gap:4px;">
+                            <select class="form-control" style="padding:3px 6px; font-size:0.73rem; height:auto; border-color:#4f46e5;" onchange="updateSubjectKpi(${Number(s.id)}, this.value, 'default')" title="KPI Tahfidz Default">
+                                <option value="" ${!(s.deputi_kpi_category || '') ? 'selected' : ''}>Tahfidz: -- Tanpa KPI --</option>
+                                ${POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}" ${(s.deputi_kpi_category || '') === k.kpi_category ? 'selected' : ''}>Tahfidz: ${esc(k.kpi_category)}</option>`).join('')}
+                            </select>
+                            <select class="form-control" style="padding:3px 6px; font-size:0.73rem; height:auto; border-color:#0d9488;" onchange="updateSubjectKpi(${Number(s.id)}, this.value, 'tahsin')" title="KPI Tahsin Default">
+                                <option value="" ${!(s.deputi_kpi_tahsin_category || '') ? 'selected' : ''}>Tahsin: -- Tanpa KPI --</option>
+                                ${POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}" ${(s.deputi_kpi_tahsin_category || '') === k.kpi_category ? 'selected' : ''}>Tahsin: ${esc(k.kpi_category)}</option>`).join('')}
+                            </select>
+                       </div>`
+                    : `<div style="margin-top:7px;">
+                            <select class="form-control" style="padding:3px 6px; font-size:0.75rem; height:auto;" onchange="updateSubjectKpi(${Number(s.id)}, this.value, 'default')">
+                                ${kpiSelectOpts.replace(`value="${esc(s.deputi_kpi_category || '')}"`, `value="${esc(s.deputi_kpi_category || '')}" selected`)}
+                            </select>
+                       </div>`);
+
+            const dragAttrs = isClassMirrorOnly
+                ? `draggable="false" style="border-left:3px solid #0d9488; background:#f8fafc; cursor:default;"`
+                : `draggable="true" ondragstart="onDragStartKpiSubject(event, ${Number(s.id)})" ondragend="onDragEndAll(event)"`;
+
+            return `<div class="kpi-subject-card" ${dragAttrs}>
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
                     <div style="font-weight:700; font-size:0.85rem; color:#0f172a;">${esc(s.name)}</div>
                     <div style="display:inline-flex; gap:4px; flex-shrink:0;">
@@ -2284,6 +2424,8 @@ function renderKpiBoard() {
                     <span class="badge ${typeBadgeClass(s.type)}" style="font-size:10px;">${esc(s.type)}</span>
                     <span>${u} Kelas</span>
                 </div>
+                ${classBadgesHtml}
+                ${unsetWarnHtml}
                 ${kpiControlsHtml}
             </div>`;
         }).join('');
@@ -2415,6 +2557,8 @@ async function updateAssignmentKpi(assignmentId, newKpiCategory, kpiSlot = 'defa
             }
         });
         renderClassBoard();
+        if (POS_DATA.canEdit) renderKpiBoard();
+        renderClassicMasterTable();
 
         if (!isUndo) {
             const slotLabel = (kpiSlot === 'tahsin') ? 'KPI Tahsin' : 'KPI';
@@ -2642,5 +2786,6 @@ document.addEventListener('DOMContentLoaded', () => {
         renderBankSubjects();
         renderClassBoard();
     }
+    renderClassicMasterTable();
 });
 </script>
