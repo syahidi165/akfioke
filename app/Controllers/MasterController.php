@@ -4010,6 +4010,8 @@ class MasterController extends Controller {
         $studentId = (int)$id;
         $student = Database::fetch(
             "SELECT s.*, u.name as unit_name, u.code as unit_code,
+                    (SELECT cs.class_id FROM class_students cs
+                     WHERE cs.student_id = s.id AND cs.status = 'Aktif' ORDER BY cs.id DESC LIMIT 1) as current_class_id,
                     (SELECT c.name FROM class_students cs JOIN classes c ON cs.class_id = c.id
                      WHERE cs.student_id = s.id AND cs.status = 'Aktif' ORDER BY cs.id DESC LIMIT 1) as current_class_name
              FROM students s
@@ -4103,19 +4105,51 @@ class MasterController extends Controller {
 
         if (!empty($halaqahMonthlyRows) && (!$hasTahfidzStat || !$hasTahsinStat)) {
             $studentUnitId = (int)($student['unit_id'] ?? 3);
+            $studentClassIdForKkm = (int)($student['current_class_id'] ?? 0);
             $targetHalaqah = TahfidzController::resolveMonthlyTargetLinesForStudent($studentId, $studentUnitId, $selectedTaId);
 
-            $kpiRows = Database::fetchAll(
-                "SELECT kpi_category, kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ?
-                 AND (UPPER(kpi_category) LIKE '%TAHFIDZ%' OR UPPER(kpi_category) LIKE '%TAHSIN%')",
-                [$studentUnitId, $selectedTaId]
-            );
             $kkmTahfidz = 75.0;
             $kkmTahsin = 75.0;
-            foreach ($kpiRows as $kr) {
-                $cat = strtoupper((string)$kr['kpi_category']);
-                if (str_contains($cat, 'TAHFIDZ') && !str_contains($cat, 'TAHSIN')) $kkmTahfidz = (float)$kr['kkm_score'];
-                if (str_contains($cat, 'TAHSIN') && !str_contains($cat, 'TAHFIDZ')) $kkmTahsin = (float)$kr['kkm_score'];
+            $foundClassTahfidz = false;
+            $foundClassTahsin = false;
+
+            if ($studentClassIdForKkm > 0) {
+                self::ensureTeacherSubjectKpiColumn();
+                $clsTahtaRows = Database::fetchAll(
+                    "SELECT ts.deputi_kpi_category, ts.deputi_kpi_tahsin_category
+                     FROM teacher_subjects ts
+                     JOIN subjects sub ON ts.subject_id = sub.id
+                     WHERE ts.class_id = ? AND ts.academic_year_id = ?
+                       AND (UPPER(sub.name) LIKE '%TAHTA%' OR UPPER(sub.code) LIKE '%TAHTA%' OR UPPER(sub.name) LIKE '%TAHFIDZ%' OR UPPER(sub.name) LIKE '%TAHSIN%')",
+                    [$studentClassIdForKkm, $selectedTaId]
+                );
+                foreach ($clsTahtaRows as $ctr) {
+                    if (!$foundClassTahfidz && !empty($ctr['deputi_kpi_category'])) {
+                        $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$studentUnitId, $selectedTaId, $ctr['deputi_kpi_category']]);
+                        if ($sRow) { $kkmTahfidz = (float)$sRow['kkm_score']; $foundClassTahfidz = true; }
+                    }
+                    if (!$foundClassTahsin && !empty($ctr['deputi_kpi_tahsin_category'])) {
+                        $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$studentUnitId, $selectedTaId, $ctr['deputi_kpi_tahsin_category']]);
+                        if ($sRow) { $kkmTahsin = (float)$sRow['kkm_score']; $foundClassTahsin = true; }
+                    }
+                }
+            }
+
+            if (!$foundClassTahfidz || !$foundClassTahsin) {
+                $kpiRows = Database::fetchAll(
+                    "SELECT kpi_category, kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ?
+                     AND (UPPER(kpi_category) LIKE '%TAHFIDZ%' OR UPPER(kpi_category) LIKE '%TAHFIZH%' OR UPPER(kpi_category) LIKE '%TAHSIN%')",
+                    [$studentUnitId, $selectedTaId]
+                );
+                foreach ($kpiRows as $kr) {
+                    $cat = strtoupper((string)$kr['kpi_category']);
+                    if (!$foundClassTahfidz && (str_contains($cat, 'TAHFIDZ') || str_contains($cat, 'TAHFIZH')) && !str_contains($cat, 'TAHSIN')) {
+                        $kkmTahfidz = (float)$kr['kkm_score'];
+                    }
+                    if (!$foundClassTahsin && str_contains($cat, 'TAHSIN') && !str_contains($cat, 'TAHFIDZ') && !str_contains($cat, 'TAHFIZH')) {
+                        $kkmTahsin = (float)$kr['kkm_score'];
+                    }
+                }
             }
 
             if (!$hasTahfidzStat) {
@@ -4193,7 +4227,7 @@ class MasterController extends Controller {
         unset($ss);
 
         // Lengkapi sudut poligon Radar (Hexagon/Octagon/Segi-N) dengan seluruh mapel kelas yang belum memiliki nilai
-        $studentClassId = (int)($student['class_id'] ?? 0);
+        $studentClassId = (int)($student['current_class_id'] ?? 0);
         $studentUnitId = (int)($student['unit_id'] ?? 3);
         $classSubjects = [];
         try {
@@ -4812,6 +4846,13 @@ class MasterController extends Controller {
             if ((int)($exists['cnt'] ?? 0) === 0) {
                 Database::execute("ALTER TABLE `teacher_subjects` ADD COLUMN `deputi_kpi_category` VARCHAR(100) NULL DEFAULT NULL AFTER `academic_year_id`");
             }
+            $existsTahsin = Database::fetch(
+                "SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teacher_subjects' AND COLUMN_NAME = 'deputi_kpi_tahsin_category'"
+            );
+            if ((int)($existsTahsin['cnt'] ?? 0) === 0) {
+                Database::execute("ALTER TABLE `teacher_subjects` ADD COLUMN `deputi_kpi_tahsin_category` VARCHAR(100) NULL DEFAULT NULL AFTER `deputi_kpi_category`");
+            }
         } catch (\Throwable $e) {
             // Abaikan bila tanpa hak DDL
         }
@@ -4872,6 +4913,7 @@ class MasterController extends Controller {
         $assignments = Database::fetchAll(
             "SELECT ts.id, ts.employee_id, ts.subject_id, ts.class_id, ts.academic_year_id,
                     ts.deputi_kpi_category as override_kpi_category,
+                    ts.deputi_kpi_tahsin_category as override_kpi_tahsin_category,
                     e.nama as teacher_name, e.nipy as teacher_nipy, e.position as teacher_position,
                     e.unit_id as emp_unit_id, eu.code as homebase_unit_code,
                     s.name as subject_name, s.code as subject_code, s.type as subject_type,
@@ -5293,6 +5335,7 @@ class MasterController extends Controller {
         return Database::fetch(
             "SELECT ts.id, ts.employee_id, ts.subject_id, ts.class_id, ts.academic_year_id,
                     ts.deputi_kpi_category as override_kpi_category,
+                    ts.deputi_kpi_tahsin_category as override_kpi_tahsin_category,
                     e.nama as teacher_name, e.nipy as teacher_nipy, e.position as teacher_position,
                     e.unit_id as emp_unit_id, eu.code as homebase_unit_code,
                     s.name as subject_name, s.code as subject_code, s.type as subject_type,
@@ -5339,17 +5382,18 @@ class MasterController extends Controller {
 
         $subjectId = (int)$sub['id'];
         $existingRows = Database::fetchAll(
-            "SELECT id, employee_id, deputi_kpi_category
+            "SELECT id, employee_id, deputi_kpi_category, deputi_kpi_tahsin_category
              FROM teacher_subjects
              WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
             [$subjectId, $classId, $taId]
         );
-        if ($kpiOverride === null) {
-            foreach ($existingRows as $er) {
-                if (!empty($er['deputi_kpi_category'])) {
-                    $kpiOverride = $er['deputi_kpi_category'];
-                    break;
-                }
+        $kpiTahsinOverride = null;
+        foreach ($existingRows as $er) {
+            if ($kpiOverride === null && !empty($er['deputi_kpi_category'])) {
+                $kpiOverride = $er['deputi_kpi_category'];
+            }
+            if ($kpiTahsinOverride === null && !empty($er['deputi_kpi_tahsin_category'])) {
+                $kpiTahsinOverride = $er['deputi_kpi_tahsin_category'];
             }
         }
         $existingEmpIds = [];
@@ -5364,16 +5408,19 @@ class MasterController extends Controller {
         foreach ($halaqahTeachersForClass as $hEmpId) {
             if (!in_array($hEmpId, $existingEmpIds, true)) {
                 Database::execute(
-                    "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id, deputi_kpi_category)
-                     VALUES (?, ?, ?, ?, ?)",
-                    [$hEmpId, $subjectId, $classId, $taId, $kpiOverride]
+                    "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id, deputi_kpi_category, deputi_kpi_tahsin_category)
+                     VALUES (?, ?, ?, ?, ?, ?)",
+                    [$hEmpId, $subjectId, $classId, $taId, $kpiOverride, $kpiTahsinOverride]
                 );
                 $syncedIds[] = (int)Database::lastInsertId();
             } else {
                 foreach ($existingRows as $er) {
                     if ((int)$er['employee_id'] === $hEmpId) {
-                        if ($kpiOverride !== null) {
-                            Database::execute("UPDATE teacher_subjects SET deputi_kpi_category = ? WHERE id = ?", [$kpiOverride, (int)$er['id']]);
+                        if ($kpiOverride !== null || $kpiTahsinOverride !== null) {
+                            Database::execute(
+                                "UPDATE teacher_subjects SET deputi_kpi_category = ?, deputi_kpi_tahsin_category = ? WHERE id = ?",
+                                [$kpiOverride, $kpiTahsinOverride, (int)$er['id']]
+                            );
                         }
                         $syncedIds[] = (int)$er['id'];
                         break;
@@ -5782,6 +5829,8 @@ class MasterController extends Controller {
         $unitId = Auth::hasRole('operator_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());
         $taId = Auth::academicYearId();
         $assignmentId = (int)($_POST['assignment_id'] ?? 0);
+        $kpiSlot = trim((string)($_POST['kpi_slot'] ?? 'default'));
+        $isTahsinSlot = ($kpiSlot === 'tahsin');
         $newKpi = trim((string)($_POST['deputi_kpi_category'] ?? ''));
         $newKpiVal = $newKpi !== '' ? $newKpi : null;
 
@@ -5790,7 +5839,7 @@ class MasterController extends Controller {
         }
 
         $ts = Database::fetch(
-            "SELECT ts.id, ts.subject_id, ts.class_id, ts.academic_year_id, ts.deputi_kpi_category,
+            "SELECT ts.id, ts.subject_id, ts.class_id, ts.academic_year_id, ts.deputi_kpi_category, ts.deputi_kpi_tahsin_category,
                     s.name as subject_name, s.deputi_kpi_category as default_kpi_category, c.name as class_name
              FROM teacher_subjects ts
              JOIN subjects s ON ts.subject_id = s.id
@@ -5812,28 +5861,33 @@ class MasterController extends Controller {
             }
         }
 
-        $prevKpi = $ts['deputi_kpi_category'] ?? null;
+        $colName = $isTahsinSlot ? 'deputi_kpi_tahsin_category' : 'deputi_kpi_category';
+        $prevKpi = $ts[$colName] ?? null;
+
+        // Perbarui seluruh guru pada pos (subject_id, class_id, academic_year_id) yang sama agar kompak (termasuk multi-guru Halaqah)
         Database::execute(
-            "UPDATE teacher_subjects SET deputi_kpi_category = ? WHERE id = ?",
-            [$newKpiVal, $assignmentId]
+            "UPDATE teacher_subjects SET {$colName} = ? WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
+            [$newKpiVal, (int)$ts['subject_id'], (int)$ts['class_id'], (int)$ts['academic_year_id']]
         );
 
-        // Sinkronkan KKM pada student_grades khusus (class_id, subject_id, academic_year_id) ini saja
-        $effectiveKpi = $newKpiVal ?: ($ts['default_kpi_category'] ?? null);
-        if (!empty($effectiveKpi)) {
-            try {
-                $std = Database::fetch(
-                    "SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1",
-                    [$unitId, $taId, $effectiveKpi]
-                );
-                if ($std) {
-                    Database::execute(
-                        "UPDATE student_grades SET kkm = ? WHERE class_id = ? AND subject_id = ? AND academic_year_id = ?",
-                        [(float)$std['kkm_score'], (int)$ts['class_id'], (int)$ts['subject_id'], (int)$ts['academic_year_id']]
+        // Sinkronkan KKM pada student_grades untuk slot default
+        if (!$isTahsinSlot) {
+            $effectiveKpi = $newKpiVal ?: ($ts['default_kpi_category'] ?? null);
+            if (!empty($effectiveKpi)) {
+                try {
+                    $std = Database::fetch(
+                        "SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1",
+                        [$unitId, $taId, $effectiveKpi]
                     );
+                    if ($std) {
+                        Database::execute(
+                            "UPDATE student_grades SET kkm = ? WHERE class_id = ? AND subject_id = ? AND academic_year_id = ?",
+                            [(float)$std['kkm_score'], (int)$ts['class_id'], (int)$ts['subject_id'], (int)$ts['academic_year_id']]
+                        );
+                    }
+                } catch (\Throwable $eSync) {
+                    // Abaikan bila belum ada nilai
                 }
-            } catch (\Throwable $eSync) {
-                // Abaikan bila belum ada nilai
             }
         }
 
@@ -5841,15 +5895,19 @@ class MasterController extends Controller {
             'UPDATE_ASSIGNMENT_KPI',
             'teacher_subjects',
             $assignmentId,
-            ['deputi_kpi_category' => $prevKpi],
-            ['deputi_kpi_category' => $newKpiVal, 'class' => $ts['class_name'], 'subject' => $ts['subject_name']]
+            [$colName => $prevKpi],
+            [$colName => $newKpiVal, 'kpi_slot' => $kpiSlot, 'class' => $ts['class_name'], 'subject' => $ts['subject_name']]
         );
 
         $this->sendJsonResponse([
-            'ok'                    => true,
-            'assignment_id'         => $assignmentId,
-            'override_kpi_category' => $newKpiVal,
-            'previous_kpi'          => $prevKpi
+            'ok'                           => true,
+            'assignment_id'                => $assignmentId,
+            'subject_id'                   => (int)$ts['subject_id'],
+            'class_id'                     => (int)$ts['class_id'],
+            'kpi_slot'                     => $kpiSlot,
+            'override_kpi_category'        => $isTahsinSlot ? ($ts['deputi_kpi_category'] ?? null) : $newKpiVal,
+            'override_kpi_tahsin_category' => $isTahsinSlot ? $newKpiVal : ($ts['deputi_kpi_tahsin_category'] ?? null),
+            'previous_kpi'                 => $prevKpi
         ]);
     }
 

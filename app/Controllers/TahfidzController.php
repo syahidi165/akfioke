@@ -952,8 +952,9 @@ class TahfidzController extends Controller {
                 continue;
             }
             foreach ($tahtaSubjectIds as $subId) {
+                MasterController::ensureTeacherSubjectKpiColumn();
                 $existingRows = Database::fetchAll(
-                    "SELECT id, employee_id, deputi_kpi_category
+                    "SELECT id, employee_id, deputi_kpi_category, deputi_kpi_tahsin_category
                      FROM teacher_subjects
                      WHERE class_id = ? AND subject_id = ? AND academic_year_id = ?",
                     [$cid, $subId, $taId]
@@ -962,11 +963,15 @@ class TahfidzController extends Controller {
                     continue;
                 }
                 $kpiOverride = null;
+                $kpiTahsinOverride = null;
                 $existingEmpIds = [];
                 foreach ($existingRows as $er) {
                     $existingEmpIds[] = (int)$er['employee_id'];
                     if ($kpiOverride === null && !empty($er['deputi_kpi_category'])) {
                         $kpiOverride = $er['deputi_kpi_category'];
+                    }
+                    if ($kpiTahsinOverride === null && !empty($er['deputi_kpi_tahsin_category'])) {
+                        $kpiTahsinOverride = $er['deputi_kpi_tahsin_category'];
                     }
                 }
                 foreach ($existingRows as $er) {
@@ -977,9 +982,9 @@ class TahfidzController extends Controller {
                 foreach ($teachersInClass as $tEmpId) {
                     if (!in_array($tEmpId, $existingEmpIds, true)) {
                         Database::execute(
-                            "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id, deputi_kpi_category)
-                             VALUES (?, ?, ?, ?, ?)",
-                            [$tEmpId, $subId, $cid, $taId, $kpiOverride]
+                            "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id, deputi_kpi_category, deputi_kpi_tahsin_category)
+                             VALUES (?, ?, ?, ?, ?, ?)",
+                            [$tEmpId, $subId, $cid, $taId, $kpiOverride, $kpiTahsinOverride]
                         );
                     }
                 }

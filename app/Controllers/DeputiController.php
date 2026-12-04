@@ -1036,10 +1036,37 @@ class DeputiController extends Controller {
         );
 
         if ($isTahfidz) {
+            MasterController::ensureTeacherSubjectKpiColumn();
+            $mappedClassRows = Database::fetchAll(
+                "SELECT DISTINCT ts.class_id, c.name AS class_name
+                 FROM teacher_subjects ts
+                 JOIN subjects sub ON ts.subject_id = sub.id
+                 JOIN classes c ON ts.class_id = c.id
+                 WHERE sub.unit_id = ? AND ts.academic_year_id = ?
+                   AND UPPER(TRIM(COALESCE(ts.deputi_kpi_category, ''))) = ?",
+                [$unitId, $taId, $cat]
+            );
+            $mappedClassIds = array_values(array_unique(array_filter(array_map('intval', array_column($mappedClassRows, 'class_id')))));
+            $mappedClassLabels = array_values(array_unique(array_column($mappedClassRows, 'class_name')));
+
+            $classFilterSql = '';
+            $classFilterParams = [];
+            if (!empty($mappedClassIds)) {
+                $inCls = implode(',', array_fill(0, count($mappedClassIds), '?'));
+                $classFilterSql = " AND EXISTS (SELECT 1 FROM class_students cs WHERE cs.student_id = s.id AND cs.status = 'Aktif' AND cs.class_id IN ($inCls))";
+                $classFilterParams = $mappedClassIds;
+
+                $totFiltered = Database::fetch(
+                    "SELECT COUNT(DISTINCT s.id) as cnt FROM students s WHERE s.unit_id = ? AND s.status = 'Aktif' {$classFilterSql}",
+                    array_merge([$unitId], $classFilterParams)
+                );
+                $tot = (int)($totFiltered['cnt'] ?? 0);
+            }
+
             $passRow = Database::fetch(
                 "SELECT COUNT(DISTINCT s.id) as cnt
                  FROM students s
-                 WHERE s.unit_id = ? AND s.status = 'Aktif'
+                 WHERE s.unit_id = ? AND s.status = 'Aktif' {$classFilterSql}
                    AND (
                        EXISTS (
                            SELECT 1 FROM tahfidz_exams te
@@ -1064,26 +1091,59 @@ class DeputiController extends Controller {
                            ) gtf WHERE gtf.student_id = s.id AND gtf.avg_sc >= ?
                        )
                    )",
-                [$unitId, $taId, $kkm, $taId, $taId, $kkm, $taId, $unitId, $cat, $kkm]
+                array_merge([$unitId], $classFilterParams, [$taId, $kkm, $taId, $taId, $kkm, $taId, $unitId, $cat, $kkm])
             );
             $pass = (int)($passRow['cnt'] ?? 0);
             $pct = $tot > 0 ? round(($pass / $tot) * 100, 2) : 0.0;
+            $sourceLabel = !empty($mappedClassLabels)
+                ? 'Modul Halaqah Tahfidz (' . implode(', ', $mappedClassLabels) . ')'
+                : 'Modul Halaqah Tahfidz & Ujian';
 
             return [
                 'total'            => $tot,
                 'passed'           => $pass,
                 'pct'              => $pct,
                 'is_target'        => $pct >= $targetPct,
-                'source'           => 'Modul Halaqah Tahfidz & Ujian',
-                'matched_subjects' => []
+                'source'           => $sourceLabel,
+                'matched_subjects' => $mappedClassLabels
             ];
         }
 
         if ($isTahsin) {
+            MasterController::ensureTeacherSubjectKpiColumn();
+            $mappedClassRows = Database::fetchAll(
+                "SELECT DISTINCT ts.class_id, c.name AS class_name
+                 FROM teacher_subjects ts
+                 JOIN subjects sub ON ts.subject_id = sub.id
+                 JOIN classes c ON ts.class_id = c.id
+                 WHERE sub.unit_id = ? AND ts.academic_year_id = ?
+                   AND (
+                       UPPER(TRIM(COALESCE(ts.deputi_kpi_tahsin_category, ''))) = ?
+                       OR UPPER(TRIM(COALESCE(ts.deputi_kpi_category, ''))) = ?
+                   )",
+                [$unitId, $taId, $cat, $cat]
+            );
+            $mappedClassIds = array_values(array_unique(array_filter(array_map('intval', array_column($mappedClassRows, 'class_id')))));
+            $mappedClassLabels = array_values(array_unique(array_column($mappedClassRows, 'class_name')));
+
+            $classFilterSql = '';
+            $classFilterParams = [];
+            if (!empty($mappedClassIds)) {
+                $inCls = implode(',', array_fill(0, count($mappedClassIds), '?'));
+                $classFilterSql = " AND EXISTS (SELECT 1 FROM class_students cs WHERE cs.student_id = s.id AND cs.status = 'Aktif' AND cs.class_id IN ($inCls))";
+                $classFilterParams = $mappedClassIds;
+
+                $totFiltered = Database::fetch(
+                    "SELECT COUNT(DISTINCT s.id) as cnt FROM students s WHERE s.unit_id = ? AND s.status = 'Aktif' {$classFilterSql}",
+                    array_merge([$unitId], $classFilterParams)
+                );
+                $tot = (int)($totFiltered['cnt'] ?? 0);
+            }
+
             $passRow = Database::fetch(
                 "SELECT COUNT(DISTINCT s.id) as cnt
                  FROM students s
-                 WHERE s.unit_id = ? AND s.status = 'Aktif'
+                 WHERE s.unit_id = ? AND s.status = 'Aktif' {$classFilterSql}
                    AND (
                        (
                            SELECT AVG(tss.tahsin_score) FROM tahfidz_setoran_siswa tss
@@ -1104,18 +1164,21 @@ class DeputiController extends Controller {
                            ) gts WHERE gts.student_id = s.id AND gts.avg_sc >= ?
                        )
                    )",
-                [$unitId, $taId, $kkm, $taId, $kkm, $taId, $unitId, $cat, $kkm]
+                array_merge([$unitId], $classFilterParams, [$taId, $kkm, $taId, $kkm, $taId, $unitId, $cat, $kkm])
             );
             $pass = (int)($passRow['cnt'] ?? 0);
             $pct = $tot > 0 ? round(($pass / $tot) * 100, 2) : 0.0;
+            $sourceLabel = !empty($mappedClassLabels)
+                ? 'Modul Halaqah Tahsin (' . implode(', ', $mappedClassLabels) . ')'
+                : 'Modul Halaqah Tahsin & Tajwid';
 
             return [
                 'total'            => $tot,
                 'passed'           => $pass,
                 'pct'              => $pct,
                 'is_target'        => $pct >= $targetPct,
-                'source'           => 'Modul Halaqah Tahsin & Tajwid',
-                'matched_subjects' => []
+                'source'           => $sourceLabel,
+                'matched_subjects' => $mappedClassLabels
             ];
         }
 

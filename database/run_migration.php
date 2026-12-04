@@ -339,4 +339,12 @@ try {
     echo "[SKIP] Migrasi tahfidz_targets.effective_months: " . $e->getMessage() . "\n";
 }
 
+// 25. Migrasi teacher_subjects.deputi_kpi_tahsin_category (KPI Tahsin per Kelas pada Mapel TAHTA)
+try {
+    require_once __DIR__ . '/migrate_teacher_subjects_tahsin_kpi.php';
+    echo "[OK] Migrasi teacher_subjects.deputi_kpi_tahsin_category selesai.\n";
+} catch (\Throwable $e) {
+    echo "[SKIP] Migrasi teacher_subjects.deputi_kpi_tahsin_category: " . $e->getMessage() . "\n";
+}
+
 echo "=== MIGRASI SELESAI DENGAN SUKSES! ===\n";

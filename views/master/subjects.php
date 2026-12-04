@@ -1618,18 +1618,38 @@ function renderClassBoard() {
             const schedCount = Number(POS_DATA.scheduleCounts[classId + '_' + asg.subject_id] || 0);
             const isCross = asg.emp_unit_id && Number(asg.emp_unit_id) !== Number(POS_DATA.unitId);
             const ovKpi = asg.override_kpi_category || '';
+            const ovKpiTahsin = asg.override_kpi_tahsin_category || '';
             const defKpi = asg.default_kpi_category || '';
+            const subUpper = ((asg.subject_name || '') + ' ' + (asg.subject_code || '')).toUpperCase();
+            const isCombinedTahta = subUpper.includes('TAHTA') || (subUpper.includes('TAHFIDZ') && subUpper.includes('TAHSIN'));
             let kpiSelectHtml = '';
             if (POS_DATA.kpiStandards && POS_DATA.kpiStandards.length > 0) {
-                const defLabel = defKpi ? `Ikut Default (${defKpi})` : 'Ikut Default (Tanpa KPI)';
-                const opts = [`<option value=""${ovKpi === '' ? ' selected' : ''}>${esc(defLabel)}</option>`]
-                    .concat(POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}"${ovKpi === k.kpi_category ? ' selected' : ''}>KPI Kelas: ${esc(k.kpi_category)} (KKM ${parseInt(k.kkm_score, 10)})</option>`))
-                    .join('');
-                kpiSelectHtml = `<div style="margin-top:5px;" onclick="event.stopPropagation()">
-                    <select class="form-control" style="padding:2px 6px; font-size:0.72rem; height:auto; ${ovKpi ? 'border-color:#7c3aed; background:#f5f3ff; color:#5b21b6; font-weight:700;' : 'color:#475569;'}" onchange="updateAssignmentKpi(${Number(asg.id)}, this.value)" title="Override Standar KPI khusus untuk kelas ini">
-                        ${opts}
-                    </select>
-                </div>`;
+                if (isCombinedTahta) {
+                    const tahfidzOpts = [`<option value=""${ovKpi === '' ? ' selected' : ''}>KPI Tahfidz Kelas: (Ikut Default)</option>`]
+                        .concat(POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}"${ovKpi === k.kpi_category ? ' selected' : ''}>Tahfidz: ${esc(k.kpi_category)} (KKM ${parseInt(k.kkm_score, 10)})</option>`))
+                        .join('');
+                    const tahsinOpts = [`<option value=""${ovKpiTahsin === '' ? ' selected' : ''}>KPI Tahsin Kelas: (Ikut Default)</option>`]
+                        .concat(POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}"${ovKpiTahsin === k.kpi_category ? ' selected' : ''}>Tahsin: ${esc(k.kpi_category)} (KKM ${parseInt(k.kkm_score, 10)})</option>`))
+                        .join('');
+                    kpiSelectHtml = `<div style="margin-top:5px; display:flex; flex-direction:column; gap:4px;" onclick="event.stopPropagation()">
+                        <select class="form-control" style="padding:2px 6px; font-size:0.71rem; height:auto; ${ovKpi ? 'border-color:#4f46e5; background:#eef2ff; color:#3730a3; font-weight:700;' : 'color:#475569;'}" onchange="updateAssignmentKpi(${Number(asg.id)}, this.value, 'default')" title="Pilih Standar KPI Tahfidz khusus kelas ini">
+                            ${tahfidzOpts}
+                        </select>
+                        <select class="form-control" style="padding:2px 6px; font-size:0.71rem; height:auto; ${ovKpiTahsin ? 'border-color:#0d9488; background:#f0fdfa; color:#115e59; font-weight:700;' : 'color:#475569;'}" onchange="updateAssignmentKpi(${Number(asg.id)}, this.value, 'tahsin')" title="Pilih Standar KPI Tahsin khusus kelas ini">
+                            ${tahsinOpts}
+                        </select>
+                    </div>`;
+                } else {
+                    const defLabel = defKpi ? `Ikut Default (${defKpi})` : 'Ikut Default (Tanpa KPI)';
+                    const opts = [`<option value=""${ovKpi === '' ? ' selected' : ''}>${esc(defLabel)}</option>`]
+                        .concat(POS_DATA.kpiStandards.map(k => `<option value="${esc(k.kpi_category)}"${ovKpi === k.kpi_category ? ' selected' : ''}>KPI Kelas: ${esc(k.kpi_category)} (KKM ${parseInt(k.kkm_score, 10)})</option>`))
+                        .join('');
+                    kpiSelectHtml = `<div style="margin-top:5px;" onclick="event.stopPropagation()">
+                        <select class="form-control" style="padding:2px 6px; font-size:0.72rem; height:auto; ${ovKpi ? 'border-color:#7c3aed; background:#f5f3ff; color:#5b21b6; font-weight:700;' : 'color:#475569;'}" onchange="updateAssignmentKpi(${Number(asg.id)}, this.value, 'default')" title="Override Standar KPI khusus untuk kelas ini">
+                            ${opts}
+                        </select>
+                    </div>`;
+                }
             }
             const teacherDisplayHtml = item.isAutoHalaqah
                 ? `<div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
@@ -2244,22 +2264,30 @@ async function updateSubjectKpi(subjectId, newKpiCategory, isUndo = false) {
     }
 }
 
-async function updateAssignmentKpi(assignmentId, newKpiCategory, isUndo = false) {
+async function updateAssignmentKpi(assignmentId, newKpiCategory, kpiSlot = 'default', isUndo = false) {
     const asg = POS_DATA.assignments.find(a => Number(a.id) === Number(assignmentId));
     if (!asg) return;
     try {
         const res = await postApi('/subjects/api/update-assignment-kpi', {
             assignment_id: assignmentId,
-            deputi_kpi_category: newKpiCategory || ''
+            deputi_kpi_category: newKpiCategory || '',
+            kpi_slot: kpiSlot || 'default'
         });
-        asg.override_kpi_category = res.override_kpi_category;
+        POS_DATA.assignments.forEach(item => {
+            if (Number(item.class_id) === Number(asg.class_id) && Number(item.subject_id) === Number(asg.subject_id)) {
+                item.override_kpi_category = res.override_kpi_category;
+                item.override_kpi_tahsin_category = res.override_kpi_tahsin_category;
+            }
+        });
         renderClassBoard();
 
         if (!isUndo) {
-            const label = res.override_kpi_category || 'Ikut Default Mapel';
-            showToast(`KPI ${asg.subject_name} (${asg.class_name}) → ${label}`, async () => {
-                await updateAssignmentKpi(assignmentId, res.previous_kpi || '', true);
-                showToast(`KPI ${asg.subject_name} (${asg.class_name}) dikembalikan.`);
+            const slotLabel = (kpiSlot === 'tahsin') ? 'KPI Tahsin' : 'KPI';
+            const valShown = (kpiSlot === 'tahsin') ? res.override_kpi_tahsin_category : res.override_kpi_category;
+            const label = valShown || 'Ikut Default Mapel';
+            showToast(`${slotLabel} ${asg.subject_name} (${asg.class_name}) → ${label}`, async () => {
+                await updateAssignmentKpi(assignmentId, res.previous_kpi || '', kpiSlot, true);
+                showToast(`${slotLabel} ${asg.subject_name} (${asg.class_name}) dikembalikan.`);
             });
         }
     } catch (err) {

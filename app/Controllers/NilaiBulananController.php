@@ -689,7 +689,8 @@ class NilaiBulananController extends Controller {
             (int)($student['unit_id'] ?? Auth::unitId()),
             $taId,
             $monthNum,
-            (string)($student['class_name'] ?? '')
+            (string)($student['class_name'] ?? ''),
+            (int)($student['class_id'] ?? 0)
         );
 
         $kop = ExportHelper::renderKop($student);
@@ -870,7 +871,8 @@ class NilaiBulananController extends Controller {
             (int)($student['unit_id'] ?? Auth::unitId()),
             $taId,
             $monthNum,
-            (string)($student['class_name'] ?? '')
+            (string)($student['class_name'] ?? ''),
+            (int)($student['class_id'] ?? 0)
         );
 
         $att = Database::fetch(
@@ -1049,24 +1051,51 @@ class NilaiBulananController extends Controller {
     }
 
     /**
-     * Ambil KKM Tahfidz & Tahsin dari standar KPI Deputi unit (fallback 75).
+     * Ambil KKM Tahfidz & Tahsin dari standar KPI Deputi (prioritas pemetaan kelas, lalu fallback unit).
      */
-    private function resolveTahfidzTahsinKkm(int $unitId, int $taId): array {
-        $rows = Database::fetchAll(
-            "SELECT kpi_category, kkm_score
-             FROM deputi_kpi_standards
-             WHERE unit_id = ? AND academic_year_id = ?
-               AND (UPPER(kpi_category) LIKE '%TAHFIDZ%' OR UPPER(kpi_category) LIKE '%TAHSIN%')",
-            [$unitId, $taId]
-        );
+    private function resolveTahfidzTahsinKkm(int $unitId, int $taId, int $classId = 0): array {
         $tahfidzKkm = 75.0;
         $tahsinKkm = 75.0;
-        foreach ($rows as $r) {
-            $cat = strtoupper((string)$r['kpi_category']);
-            if (str_contains($cat, 'TAHFIDZ') && !str_contains($cat, 'TAHSIN')) {
-                $tahfidzKkm = (float)$r['kkm_score'];
-            } elseif (str_contains($cat, 'TAHSIN') && !str_contains($cat, 'TAHFIDZ')) {
-                $tahsinKkm = (float)$r['kkm_score'];
+        $foundTahfidz = false;
+        $foundTahsin = false;
+
+        if ($classId > 0) {
+            MasterController::ensureTeacherSubjectKpiColumn();
+            $clsRows = Database::fetchAll(
+                "SELECT ts.deputi_kpi_category, ts.deputi_kpi_tahsin_category
+                 FROM teacher_subjects ts
+                 JOIN subjects sub ON ts.subject_id = sub.id
+                 WHERE ts.class_id = ? AND ts.academic_year_id = ?
+                   AND (UPPER(sub.name) LIKE '%TAHTA%' OR UPPER(sub.code) LIKE '%TAHTA%' OR UPPER(sub.name) LIKE '%TAHFIDZ%' OR UPPER(sub.name) LIKE '%TAHSIN%')",
+                [$classId, $taId]
+            );
+            foreach ($clsRows as $cr) {
+                if (!$foundTahfidz && !empty($cr['deputi_kpi_category'])) {
+                    $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$unitId, $taId, $cr['deputi_kpi_category']]);
+                    if ($sRow) { $tahfidzKkm = (float)$sRow['kkm_score']; $foundTahfidz = true; }
+                }
+                if (!$foundTahsin && !empty($cr['deputi_kpi_tahsin_category'])) {
+                    $sRow = Database::fetch("SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1", [$unitId, $taId, $cr['deputi_kpi_tahsin_category']]);
+                    if ($sRow) { $tahsinKkm = (float)$sRow['kkm_score']; $foundTahsin = true; }
+                }
+            }
+        }
+
+        if (!$foundTahfidz || !$foundTahsin) {
+            $rows = Database::fetchAll(
+                "SELECT kpi_category, kkm_score
+                 FROM deputi_kpi_standards
+                 WHERE unit_id = ? AND academic_year_id = ?
+                   AND (UPPER(kpi_category) LIKE '%TAHFIDZ%' OR UPPER(kpi_category) LIKE '%TAHFIZH%' OR UPPER(kpi_category) LIKE '%TAHSIN%')",
+                [$unitId, $taId]
+            );
+            foreach ($rows as $r) {
+                $cat = strtoupper((string)$r['kpi_category']);
+                if (!$foundTahfidz && (str_contains($cat, 'TAHFIDZ') || str_contains($cat, 'TAHFIZH')) && !str_contains($cat, 'TAHSIN')) {
+                    $tahfidzKkm = (float)$r['kkm_score'];
+                } elseif (!$foundTahsin && str_contains($cat, 'TAHSIN') && !str_contains($cat, 'TAHFIDZ') && !str_contains($cat, 'TAHFIZH')) {
+                    $tahsinKkm = (float)$r['kkm_score'];
+                }
             }
         }
         return ['tahfidz' => $tahfidzKkm, 'tahsin' => $tahsinKkm];
@@ -1075,14 +1104,14 @@ class NilaiBulananController extends Controller {
     /**
      * Gabungkan nilai Halaqah (Tahfidz & Tahsin terpisah) ke daftar nilai Rapor Bulanan / Gabungan.
      */
-    private function mergeHalaqahIntoRaporGrades(array $grades, int $studentId, int $unitId, int $taId, int $monthNum, string $className): array {
+    private function mergeHalaqahIntoRaporGrades(array $grades, int $studentId, int $unitId, int $taId, int $monthNum, string $className, int $classId = 0): array {
         $halaqahMap = $this->getHalaqahMonthlyScoresForStudents([$studentId], $unitId, $taId, $monthNum, $className);
         if (empty($halaqahMap[$studentId])) {
             return $grades;
         }
 
         $h = $halaqahMap[$studentId];
-        $kkms = $this->resolveTahfidzTahsinKkm($unitId, $taId);
+        $kkms = $this->resolveTahfidzTahsinKkm($unitId, $taId, $classId);
 
         $hasTahfidz = false;
         $hasTahsin = false;
