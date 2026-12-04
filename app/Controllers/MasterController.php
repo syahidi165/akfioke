@@ -4166,6 +4166,7 @@ class MasterController extends Controller {
         $radarLabels = [];
         $radarScores = [];
         $radarKkms = [];
+        $radarHasScore = [];
         $overallSum = 0.0;
         $kkmPassedCount = 0;
 
@@ -4183,12 +4184,63 @@ class MasterController extends Controller {
             $radarLabels[] = $ss['subject_name'];
             $radarScores[] = $avg;
             $radarKkms[] = $kkmAvg;
+            $radarHasScore[] = true;
             $overallSum += $avg;
             if ($ss['passed_kkm']) {
                 $kkmPassedCount++;
             }
         }
         unset($ss);
+
+        // Lengkapi sudut poligon Radar (Hexagon/Octagon/Segi-N) dengan seluruh mapel kelas yang belum memiliki nilai
+        $studentClassId = (int)($student['class_id'] ?? 0);
+        $studentUnitId = (int)($student['unit_id'] ?? 3);
+        $classSubjects = [];
+        if ($studentClassId > 0) {
+            self::ensureTeacherSubjectKpiColumn();
+            $classSubjects = Database::fetchAll(
+                "SELECT DISTINCT sub.id, sub.name, sub.code,
+                        COALESCE(dks.kkm_score, 75) AS kkm_score
+                 FROM teacher_subjects ts
+                 JOIN subjects sub ON ts.subject_id = sub.id
+                 LEFT JOIN deputi_kpi_standards dks
+                   ON dks.unit_id = sub.unit_id
+                  AND dks.academic_year_id = ts.academic_year_id
+                  AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category, '')))
+                 WHERE ts.class_id = ? AND ts.academic_year_id = ?
+                 ORDER BY sub.type ASC, sub.name ASC",
+                [$studentClassId, $selectedTaId]
+            );
+        }
+        if (empty($classSubjects)) {
+            $classSubjects = Database::fetchAll(
+                "SELECT sub.id, sub.name, sub.code, COALESCE(dks.kkm_score, 75) AS kkm_score
+                 FROM subjects sub
+                 LEFT JOIN deputi_kpi_standards dks
+                   ON dks.unit_id = sub.unit_id AND dks.academic_year_id = ?
+                  AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(sub.deputi_kpi_category, '')))
+                 WHERE sub.unit_id = ?
+                 ORDER BY sub.type ASC, sub.name ASC",
+                [$selectedTaId, $studentUnitId]
+            );
+        }
+
+        $hasHalaqahEntries = isset($subjectStats['halaqah_tahfidz']) || isset($subjectStats['halaqah_tahsin']);
+        foreach ($classSubjects as $csSub) {
+            $csId = (int)$csSub['id'];
+            if (isset($subjectStats[$csId])) {
+                continue;
+            }
+            $txt = strtoupper(trim(($csSub['name'] ?? '') . ' ' . ($csSub['code'] ?? '')));
+            $isCombinedTahta = str_contains($txt, 'TAHTA') || (str_contains($txt, 'TAHFIDZ') && str_contains($txt, 'TAHSIN'));
+            if ($isCombinedTahta && $hasHalaqahEntries) {
+                continue;
+            }
+            $radarLabels[] = $csSub['name'];
+            $radarScores[] = 0;
+            $radarKkms[] = (float)($csSub['kkm_score'] ?: 75);
+            $radarHasScore[] = false;
+        }
 
         $subjectCount = count($subjectStats);
         $overallAvg = $subjectCount > 0 ? round($overallSum / $subjectCount, 1) : 0.0;
@@ -4235,6 +4287,7 @@ class MasterController extends Controller {
             'radarLabels'      => $radarLabels,
             'radarScores'      => $radarScores,
             'radarKkms'        => $radarKkms,
+            'radarHasScore'    => $radarHasScore,
             'overallAvg'       => $overallAvg,
             'kkmPassRate'      => $kkmPassRate,
             'attSummary'       => $attSummary,

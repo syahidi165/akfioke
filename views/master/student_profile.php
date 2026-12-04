@@ -6,6 +6,8 @@ $s = $student;
 $radarLabels = $radarLabels ?? [];
 $radarScores = $radarScores ?? [];
 $radarKkms = $radarKkms ?? [];
+$radarHasScore = $radarHasScore ?? [];
+$radarCount = count($radarLabels);
 $subjectStats = $subjectStats ?? [];
 $subjectCount = count($subjectStats);
 $monthsOrder = [7 => 'Jul', 8 => 'Ags', 9 => 'Sep', 10 => 'Okt', 11 => 'Nov', 12 => 'Des', 1 => 'Jan', 2 => 'Feb', 3 => 'Mar', 4 => 'Apr', 5 => 'Mei', 6 => 'Jun'];
@@ -124,18 +126,18 @@ foreach (preg_split('/\s+/', trim((string)$s['nama'])) as $part) {
                 <i class="fa-solid fa-spider text-primary me-2"></i> Grafik Performa Mata Pelajaran
             </h3>
             <span class="badge" style="background: #ccfbf1; color: #0f766e; font-size: 11px;">
-                <?= $subjectCount >= 3 ? "Radar Segi-{$subjectCount} Dinamis" : ($subjectCount > 0 ? 'Grafik Batang' : 'Belum Ada Nilai') ?>
+                <?= $radarCount >= 3 ? "Radar Polygon Segi-{$radarCount}" : ($radarCount > 0 ? 'Grafik Batang' : 'Belum Ada Nilai') ?>
             </span>
         </div>
         <div class="card-body" style="padding: 18px; display: flex; align-items: center; justify-content: center; min-height: 360px;">
-            <?php if ($subjectCount === 0): ?>
+            <?php if ($radarCount === 0): ?>
                 <div style="text-align: center; color: #64748b; padding: 24px;">
                     <i class="fa-solid fa-chart-simple" style="font-size: 36px; color: #cbd5e1; margin-bottom: 10px;"></i>
                     <div style="font-weight: 700; color: #334155;">Belum Ada Data Nilai Mapel</div>
                     <div style="font-size: 12.5px; margin-top: 4px;">Grafik performa radar akan otomatis terbentuk sesuai jumlah mata pelajaran ketika guru menginput nilai bulanan siswa ini.</div>
                 </div>
             <?php else: ?>
-                <div style="width: 100%; max-width: 500px; height: 360px; position: relative;">
+                <div style="width: 100%; max-width: 520px; height: 370px; position: relative;">
                     <canvas id="studentRadarChart"></canvas>
                 </div>
             <?php endif; ?>
@@ -263,16 +265,23 @@ foreach (preg_split('/\s+/', trim((string)$s['nama'])) as $part) {
     </div>
 </div>
 
-<?php if ($subjectCount > 0): ?>
+<?php if ($radarCount > 0): ?>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const ctx = document.getElementById('studentRadarChart');
     if (!ctx || typeof Chart === 'undefined') return;
 
-    const labels = <?= json_encode($radarLabels, JSON_UNESCAPED_UNICODE) ?>;
+    const rawLabels = <?= json_encode($radarLabels, JSON_UNESCAPED_UNICODE) ?>;
     const scores = <?= json_encode($radarScores) ?>;
     const kkms = <?= json_encode($radarKkms) ?>;
-    const useRadar = labels.length >= 3;
+    const hasScore = <?= json_encode($radarHasScore) ?>;
+    const useRadar = rawLabels.length >= 3;
+
+    const labels = rawLabels.map((name, idx) => {
+        const shortName = name.length > 18 ? name.slice(0, 16) + '…' : name;
+        const valText = (hasScore[idx] !== false) ? scores[idx] : '-';
+        return useRadar ? `${shortName} (${valText})` : shortName;
+    });
 
     new Chart(ctx, {
         type: useRadar ? 'radar' : 'bar',
@@ -282,22 +291,24 @@ document.addEventListener('DOMContentLoaded', function() {
                 {
                     label: 'Nilai Rata-Rata Siswa',
                     data: scores,
-                    backgroundColor: useRadar ? 'rgba(15, 118, 110, 0.25)' : 'rgba(15, 118, 110, 0.8)',
-                    borderColor: '#0f766e',
-                    borderWidth: 2.5,
-                    pointBackgroundColor: '#0f766e',
+                    backgroundColor: useRadar ? 'rgba(13, 148, 136, 0.30)' : 'rgba(15, 118, 110, 0.8)',
+                    borderColor: '#0d9488',
+                    borderWidth: 2.8,
+                    pointBackgroundColor: scores.map((v, i) => (hasScore[i] === false ? '#94a3b8' : '#0f766e')),
                     pointBorderColor: '#ffffff',
-                    pointRadius: 4
+                    pointBorderWidth: 1.5,
+                    pointRadius: 4.5,
+                    pointHoverRadius: 6.5
                 },
                 {
                     label: 'Batas KKM',
                     data: kkms,
-                    backgroundColor: useRadar ? 'rgba(245, 158, 11, 0.08)' : 'rgba(245, 158, 11, 0.6)',
+                    backgroundColor: useRadar ? 'rgba(245, 158, 11, 0.06)' : 'rgba(245, 158, 11, 0.6)',
                     borderColor: '#f59e0b',
                     borderWidth: 2,
                     borderDash: [5, 4],
                     pointBackgroundColor: '#f59e0b',
-                    pointRadius: 3
+                    pointRadius: 2.5
                 }
             ]
         },
@@ -308,16 +319,27 @@ document.addEventListener('DOMContentLoaded', function() {
                 r: {
                     min: 0,
                     max: 100,
-                    ticks: { stepSize: 20, backdropColor: 'transparent', font: { size: 10 } },
-                    pointLabels: { font: { size: 11, weight: '700' }, color: '#1e293b' },
-                    grid: { color: '#cbd5e1' },
-                    angleLines: { color: '#cbd5e1' }
+                    ticks: { stepSize: 20, backdropColor: 'transparent', font: { size: 10 }, color: '#64748b' },
+                    pointLabels: { font: { size: 11, weight: '700' }, color: '#0f172a' },
+                    grid: { circular: false, color: 'rgba(148, 163, 184, 0.38)' },
+                    angleLines: { color: 'rgba(148, 163, 184, 0.42)' }
                 }
             } : {
                 y: { min: 0, max: 100 }
             },
             plugins: {
-                legend: { position: 'bottom', labels: { font: { size: 12, weight: '600' } } }
+                legend: { position: 'bottom', labels: { font: { size: 12, weight: '600' } } },
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            const idx = context.dataIndex;
+                            if (context.datasetIndex === 0 && hasScore[idx] === false) {
+                                return ' Nilai Siswa: Belum dinilai (0)';
+                            }
+                            return ' ' + context.dataset.label + ': ' + context.parsed.r;
+                        }
+                    }
+                }
             }
         }
     });
