@@ -1,7 +1,7 @@
 # MASEKO / AKFIOKE — Sistem Manajemen Sekolah Terpadu & Penilaian Kinerja (AKFI)
 ### Yayasan Islam Al Kahfi Batam
 
-> *Terakhir diperbarui: 04 Desember 2026 (Sinkronisasi codebase hingga Halaqah Santri Drag-and-Drop 1 Kelas + Auto-Nama Kelas-Guru `/tahfidz/halaqah-siswa`, Isolasi Unit Target Capaian Tahfidz `/tahfidz/target-siswa`, Input Banyak Mapel Sekaligus `/subjects/save-bulk`, Penugasan Lintas Unit Sarpras & TU, SMTP Deputi `/settings/smtp-deputi`, PO Gedung Bersama Multi-Unit, Inventaris Aset Bersama Terpisah, & Sinkronisasi KKM Guru Mapel)*
+> *Terakhir diperbarui: 04 Desember 2026 (Sinkronisasi codebase hingga Auto-Konversi Baris Tahfidz Rumus A Terkunci & Koleksi Otomatis Nilai Tahfidz/Tahsin Halaqah ke Ledger/Rapor/Profil Siswa, Halaqah Santri Drag-and-Drop 1 Kelas + Auto-Nama Kelas-Guru `/tahfidz/halaqah-siswa`, Isolasi Unit Target Capaian Tahfidz `/tahfidz/target-siswa`, Input Banyak Mapel Sekaligus `/subjects/save-bulk`, Penugasan Lintas Unit Sarpras & TU, SMTP Deputi `/settings/smtp-deputi`, PO Gedung Bersama Multi-Unit, Inventaris Aset Bersama Terpisah, & Sinkronisasi KKM Guru Mapel)*
 
 Aplikasi web enterprise yang dikembangkan khusus untuk **Yayasan Islam Al Kahfi Batam** menggunakan **PHP 8.x Native + MariaDB/MySQL**, dirancang responsif dengan orientasi **Sidebar**, dukungan **Progressive Web App (PWA)**, multi-role switcher, **Delegasi Izin Switch Akun**, filter **Tahun Ajaran & Semester (Opsi B: 1 TA = 2 Semester Juli–Juni)** global, penyimpanan multi-tier (**Hot & Cold Storage NAS**), serta berjalan secara **offline-ready** tanpa ketergantungan CDN eksternal.
 
@@ -274,6 +274,7 @@ akfioke/
 │   ├── migrate_po_rapbs_smtp.php           # Migrasi SMTP Kepsek terpisah, PO<->RAPBS, Non-RAPBS, & mutasi RAPBS
 │   ├── migrate_shared_po_and_deputi_smtp.php # Migrasi PO Gedung Bersama Multi-Unit, SMTP Deputi, & Aset Bersama
 │   ├── migrate_students_dapodik_columns.php # Migrasi 13 kolom tambahan format resmi 28 kolom Dapodik siswa
+│   ├── migrate_tahfidz_effective_months.php # Migrasi kolom effective_months pada tahfidz_targets (default 10 bulan)
 │   ├── migrate_teacher_subjects_kpi.php     # Migrasi kolom override deputi_kpi_category per kelas pada teacher_subjects
 │   ├── migrate_user_switch_permissions.php # Migrasi tabel izin delegasi switch akun
 │   └── ...                                 # Skrip migrasi & utilitas pendukung lainnya

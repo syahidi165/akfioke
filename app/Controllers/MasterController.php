@@ -4077,6 +4077,92 @@ class MasterController extends Controller {
             $subjectStats[$sid]['monthly_scores'][(int)$gr['month_num']] = $scoreVal;
         }
 
+        // Integrasikan nilai Tahfidz (Rumus A) & Tahsin dari Halaqah ke Profil Siswa bila belum ada di student_grades
+        $hasTahfidzStat = false;
+        $hasTahsinStat = false;
+        foreach ($subjectStats as $ssCheck) {
+            $sTxt = strtoupper(trim(($ssCheck['subject_name'] ?? '') . ' ' . ($ssCheck['subject_code'] ?? '')));
+            if (str_contains($sTxt, 'TAHFIDZ') && !str_contains($sTxt, 'TAHSIN')) $hasTahfidzStat = true;
+            if (str_contains($sTxt, 'TAHSIN') && !str_contains($sTxt, 'TAHFIDZ')) $hasTahsinStat = true;
+        }
+
+        $halaqahMonthFilter = '';
+        if ($selectedSemester === '1') {
+            $halaqahMonthFilter = " AND month_num IN (7,8,9,10,11,12)";
+        } elseif ($selectedSemester === '2') {
+            $halaqahMonthFilter = " AND month_num IN (1,2,3,4,5,6)";
+        }
+        $halaqahMonthlyRows = Database::fetchAll(
+            "SELECT month_num, COALESCE(SUM(lines_count), 0) AS total_lines, AVG(tahsin_score) AS avg_tahsin
+             FROM tahfidz_setoran_siswa
+             WHERE student_id = ? AND academic_year_id = ? {$halaqahMonthFilter}
+             GROUP BY month_num
+             ORDER BY month_num ASC",
+            [$studentId, $selectedTaId]
+        );
+
+        if (!empty($halaqahMonthlyRows) && (!$hasTahfidzStat || !$hasTahsinStat)) {
+            $studentUnitId = (int)($student['unit_id'] ?? 3);
+            $targetHalaqah = TahfidzController::resolveMonthlyTargetLinesForStudent($studentId, $studentUnitId, $selectedTaId);
+
+            $kpiRows = Database::fetchAll(
+                "SELECT kpi_category, kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ?
+                 AND (UPPER(kpi_category) LIKE '%TAHFIDZ%' OR UPPER(kpi_category) LIKE '%TAHSIN%')",
+                [$studentUnitId, $selectedTaId]
+            );
+            $kkmTahfidz = 75.0;
+            $kkmTahsin = 75.0;
+            foreach ($kpiRows as $kr) {
+                $cat = strtoupper((string)$kr['kpi_category']);
+                if (str_contains($cat, 'TAHFIDZ') && !str_contains($cat, 'TAHSIN')) $kkmTahfidz = (float)$kr['kkm_score'];
+                if (str_contains($cat, 'TAHSIN') && !str_contains($cat, 'TAHFIDZ')) $kkmTahsin = (float)$kr['kkm_score'];
+            }
+
+            if (!$hasTahfidzStat) {
+                $tahfidzStat = [
+                    'subject_id'     => 'halaqah_tahfidz',
+                    'subject_name'   => 'Tahfidz (Halaqah)',
+                    'subject_code'   => 'TAHFIDZ',
+                    'subject_type'   => 'Halaqah',
+                    'scores'         => [],
+                    'kkm_sum'        => 0.0,
+                    'monthly_scores' => [],
+                ];
+                foreach ($halaqahMonthlyRows as $hmr) {
+                    $sc = TahfidzController::calculateTahfidzScoreRumusA((float)$hmr['total_lines'], (float)$targetHalaqah['monthly_lines']);
+                    $tahfidzStat['scores'][] = $sc;
+                    $tahfidzStat['kkm_sum'] += $kkmTahfidz;
+                    $tahfidzStat['monthly_scores'][(int)$hmr['month_num']] = $sc;
+                }
+                if (!empty($tahfidzStat['scores'])) {
+                    $subjectStats['halaqah_tahfidz'] = $tahfidzStat;
+                }
+            }
+
+            if (!$hasTahsinStat) {
+                $tahsinStat = [
+                    'subject_id'     => 'halaqah_tahsin',
+                    'subject_name'   => 'Tahsin (Halaqah)',
+                    'subject_code'   => 'TAHSIN',
+                    'subject_type'   => 'Halaqah',
+                    'scores'         => [],
+                    'kkm_sum'        => 0.0,
+                    'monthly_scores' => [],
+                ];
+                foreach ($halaqahMonthlyRows as $hmr) {
+                    if ($hmr['avg_tahsin'] !== null) {
+                        $sc = round((float)$hmr['avg_tahsin'], 1);
+                        $tahsinStat['scores'][] = $sc;
+                        $tahsinStat['kkm_sum'] += $kkmTahsin;
+                        $tahsinStat['monthly_scores'][(int)$hmr['month_num']] = $sc;
+                    }
+                }
+                if (!empty($tahsinStat['scores'])) {
+                    $subjectStats['halaqah_tahsin'] = $tahsinStat;
+                }
+            }
+        }
+
         $radarLabels = [];
         $radarScores = [];
         $radarKkms = [];

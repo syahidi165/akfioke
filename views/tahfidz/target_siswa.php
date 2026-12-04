@@ -86,7 +86,8 @@ $grades = $activeConfig['grades'] ?? [];
                             <th style="width: 260px; padding: 12px 16px;">Baseline Hafalan Awal</th>
                             <th style="padding: 12px 16px;">Target Hafalan Akhir Tahun</th>
                             <th style="width: 170px; text-align: center; padding: 12px 16px;">Target Baris</th>
-                            <th style="width: 120px; text-align: center; padding: 12px 16px;">Setara</th>
+                            <th style="width: 120px; text-align: center; padding: 12px 16px;">Bulan Efektif</th>
+                            <th style="width: 150px; text-align: center; padding: 12px 16px;">Setara &amp; Target/Bln</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -94,6 +95,8 @@ $grades = $activeConfig['grades'] ?? [];
                             $code = $g['code'];
                             $saved = $targetsByGrade[$code] ?? null;
                             $lines = $saved ? (int)$saved['target_lines'] : (int)$g['default_lines'];
+                            $effectiveMonths = ($saved && isset($saved['effective_months'])) ? max(1, min(12, (int)$saved['effective_months'])) : 10;
+                            $monthlyLines = round($lines / $effectiveMonths, 1);
                             $baseline = $saved ? ($saved['baseline_info'] ?? '') : ($g['default_baseline'] ?? '');
                             $targetInfo = $saved ? ($saved['target_info'] ?? '') : ($g['default_target'] ?? '');
                             $pages = round($lines / 15, 1);
@@ -131,7 +134,7 @@ $grades = $activeConfig['grades'] ?? [];
                                         <input type="number" 
                                                name="grades[<?= SecurityHelper::escape($code) ?>][target_lines]" 
                                                class="form-control target-line-input" 
-                                               data-target-equiv="equiv-<?= $idx ?>"
+                                               data-idx="<?= $idx ?>"
                                                value="<?= $lines ?>" 
                                                min="1" 
                                                max="6000" 
@@ -141,9 +144,28 @@ $grades = $activeConfig['grades'] ?? [];
                                     </div>
                                 </td>
                                 <td style="vertical-align: middle; text-align: center; padding: 14px 16px;">
-                                    <span id="equiv-<?= $idx ?>" class="badge badge-secondary" style="font-weight: 600; font-size: 0.8125rem;">
-                                        <?= $pages ?> Hlm (<?= round($pages / 20, 1) ?> Juz)
-                                    </span>
+                                    <div style="display: flex; align-items: center; justify-content: center; gap: 4px;">
+                                        <input type="number" 
+                                               name="grades[<?= SecurityHelper::escape($code) ?>][effective_months]" 
+                                               class="form-control target-months-input" 
+                                               data-idx="<?= $idx ?>"
+                                               value="<?= $effectiveMonths ?>" 
+                                               min="1" 
+                                               max="12" 
+                                               style="width: 70px; text-align: center; font-weight: 600;" 
+                                               required>
+                                        <span style="font-size: 0.8125rem; color: var(--text-muted, #64748b);">Bln</span>
+                                    </div>
+                                </td>
+                                <td style="vertical-align: middle; text-align: center; padding: 14px 16px;">
+                                    <div style="display: flex; flex-direction: column; gap: 4px; align-items: center;">
+                                        <span id="equiv-<?= $idx ?>" class="badge badge-secondary" style="font-weight: 600; font-size: 0.78rem;">
+                                            <?= $pages ?> Hlm (<?= round($pages / 20, 1) ?> Juz)
+                                        </span>
+                                        <span id="monthly-<?= $idx ?>" class="badge" style="background: rgba(13, 148, 136, 0.12); color: #0f766e; font-weight: 700; font-size: 0.78rem;">
+                                            Target/Bln: <?= $monthlyLines ?> baris
+                                        </span>
+                                    </div>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
@@ -165,17 +187,28 @@ $grades = $activeConfig['grades'] ?? [];
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-    const lineInputs = document.querySelectorAll('.target-line-input');
-    lineInputs.forEach(function(input) {
+    function updateRowTargetPreview(idx) {
+        const lineEl = document.querySelector('.target-line-input[data-idx="' + idx + '"]');
+        const monthEl = document.querySelector('.target-months-input[data-idx="' + idx + '"]');
+        const equivEl = document.getElementById('equiv-' + idx);
+        const monthlyEl = document.getElementById('monthly-' + idx);
+        const lines = parseInt(lineEl ? lineEl.value : 0, 10) || 0;
+        const months = Math.max(1, Math.min(12, parseInt(monthEl ? monthEl.value : 10, 10) || 10));
+        if (equivEl) {
+            const pages = (lines / 15).toFixed(1);
+            const juz = (pages / 20).toFixed(1);
+            equivEl.textContent = pages + ' Hlm (' + juz + ' Juz)';
+        }
+        if (monthlyEl) {
+            const monthly = (lines / months).toFixed(1).replace(/\.0$/, '');
+            monthlyEl.textContent = 'Target/Bln: ' + monthly + ' baris';
+        }
+    }
+
+    document.querySelectorAll('.target-line-input, .target-months-input').forEach(function(input) {
         input.addEventListener('input', function() {
-            const lines = parseInt(this.value) || 0;
-            const targetId = this.getAttribute('data-target-equiv');
-            const targetEl = document.getElementById(targetId);
-            if (targetEl) {
-                const pages = (lines / 15).toFixed(1);
-                const juz = (pages / 20).toFixed(1);
-                targetEl.textContent = pages + ' Hlm (' + juz + ' Juz)';
-            }
+            const idx = this.getAttribute('data-idx');
+            if (idx !== null) updateRowTargetPreview(idx);
         });
     });
 });

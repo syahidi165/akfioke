@@ -459,6 +459,16 @@ class NilaiBulananController extends Controller {
             foreach ($filledMonths as $fm) {
                 $monthStatus[(int)$fm['month_num']] = true;
             }
+            $halaqahMonths = Database::fetchAll(
+                "SELECT DISTINCT ss.month_num
+                 FROM tahfidz_setoran_siswa ss
+                 JOIN class_students cs ON ss.student_id = cs.student_id AND cs.status = 'Aktif'
+                 WHERE cs.class_id = ? AND ss.academic_year_id = ?",
+                [$selectedClassId, $taId]
+            );
+            foreach ($halaqahMonths as $hm) {
+                $monthStatus[(int)$hm['month_num']] = true;
+            }
         }
 
         $this->view('nilai/ledger', [
@@ -673,6 +683,14 @@ class NilaiBulananController extends Controller {
              ORDER BY sub.type ASC, sub.name ASC",
             [$studentId, $taId, $monthNum]
         );
+        $grades = $this->mergeHalaqahIntoRaporGrades(
+            $grades,
+            $studentId,
+            (int)($student['unit_id'] ?? Auth::unitId()),
+            $taId,
+            $monthNum,
+            (string)($student['class_name'] ?? '')
+        );
 
         $kop = ExportHelper::renderKop($student);
         $monthName = SecurityHelper::getNamaBulan($monthNum);
@@ -846,6 +864,14 @@ class NilaiBulananController extends Controller {
              ORDER BY sub.type ASC, sub.name ASC",
             [$studentId, $taId, $monthNum]
         );
+        $grades = $this->mergeHalaqahIntoRaporGrades(
+            $grades,
+            $studentId,
+            (int)($student['unit_id'] ?? Auth::unitId()),
+            $taId,
+            $monthNum,
+            (string)($student['class_name'] ?? '')
+        );
 
         $att = Database::fetch(
             "SELECT hadir, sakit, izin, alpha FROM student_attendance WHERE student_id = ? AND academic_year_id = ? AND month_num = ?",
@@ -975,12 +1001,142 @@ class NilaiBulananController extends Controller {
         ExportHelper::pdf($html, 'Rapor_Gabungan_' . $student['nis'] . '_Bulan_' . $monthNum, 'A4', 'portrait', true);
     }
 
+    /**
+     * Koleksi otomatis nilai Tahfidz (Rumus A) dan Tahsin dari seluruh guru halaqah untuk daftar santri pada bulan tertentu.
+     */
+    private function getHalaqahMonthlyScoresForStudents(array $studentIds, int $unitId, int $taId, int $monthNum, string $className = ''): array {
+        $studentIds = array_values(array_unique(array_filter(array_map('intval', $studentIds), fn($id) => $id > 0)));
+        if (empty($studentIds)) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($studentIds), '?'));
+        $rows = Database::fetchAll(
+            "SELECT student_id,
+                    COUNT(*) AS setoran_count,
+                    COALESCE(SUM(lines_count), 0) AS total_lines,
+                    AVG(tahsin_score) AS avg_tahsin
+             FROM tahfidz_setoran_siswa
+             WHERE student_id IN ($placeholders) AND academic_year_id = ? AND month_num = ?
+             GROUP BY student_id",
+            array_merge($studentIds, [$taId, $monthNum])
+        );
+
+        if (empty($rows)) {
+            return [];
+        }
+
+        $classTarget = ($className !== '')
+            ? TahfidzController::resolveMonthlyTargetLinesForClassName($className, $unitId, $taId)
+            : null;
+
+        $result = [];
+        foreach ($rows as $row) {
+            $sid = (int)$row['student_id'];
+            $target = $classTarget ?? TahfidzController::resolveMonthlyTargetLinesForStudent($sid, $unitId, $taId);
+            $totalLines = (float)$row['total_lines'];
+            $tahfidzScore = TahfidzController::calculateTahfidzScoreRumusA($totalLines, (float)$target['monthly_lines']);
+            $tahsinScore = $row['avg_tahsin'] !== null ? round((float)$row['avg_tahsin'], 1) : null;
+
+            $result[$sid] = [
+                'tahfidz_score'  => $tahfidzScore,
+                'tahsin_score'   => $tahsinScore,
+                'total_lines'    => (int)$totalLines,
+                'monthly_target' => (float)$target['monthly_lines']
+            ];
+        }
+        return $result;
+    }
+
+    /**
+     * Ambil KKM Tahfidz & Tahsin dari standar KPI Deputi unit (fallback 75).
+     */
+    private function resolveTahfidzTahsinKkm(int $unitId, int $taId): array {
+        $rows = Database::fetchAll(
+            "SELECT kpi_category, kkm_score
+             FROM deputi_kpi_standards
+             WHERE unit_id = ? AND academic_year_id = ?
+               AND (UPPER(kpi_category) LIKE '%TAHFIDZ%' OR UPPER(kpi_category) LIKE '%TAHSIN%')",
+            [$unitId, $taId]
+        );
+        $tahfidzKkm = 75.0;
+        $tahsinKkm = 75.0;
+        foreach ($rows as $r) {
+            $cat = strtoupper((string)$r['kpi_category']);
+            if (str_contains($cat, 'TAHFIDZ') && !str_contains($cat, 'TAHSIN')) {
+                $tahfidzKkm = (float)$r['kkm_score'];
+            } elseif (str_contains($cat, 'TAHSIN') && !str_contains($cat, 'TAHFIDZ')) {
+                $tahsinKkm = (float)$r['kkm_score'];
+            }
+        }
+        return ['tahfidz' => $tahfidzKkm, 'tahsin' => $tahsinKkm];
+    }
+
+    /**
+     * Gabungkan nilai Halaqah (Tahfidz & Tahsin terpisah) ke daftar nilai Rapor Bulanan / Gabungan.
+     */
+    private function mergeHalaqahIntoRaporGrades(array $grades, int $studentId, int $unitId, int $taId, int $monthNum, string $className): array {
+        $halaqahMap = $this->getHalaqahMonthlyScoresForStudents([$studentId], $unitId, $taId, $monthNum, $className);
+        if (empty($halaqahMap[$studentId])) {
+            return $grades;
+        }
+
+        $h = $halaqahMap[$studentId];
+        $kkms = $this->resolveTahfidzTahsinKkm($unitId, $taId);
+
+        $hasTahfidz = false;
+        $hasTahsin = false;
+        $filtered = [];
+
+        foreach ($grades as $g) {
+            $text = strtoupper(trim(($g['subject_name'] ?? '') . ' ' . ($g['subject_code'] ?? '')));
+            $isCombinedTahta = str_contains($text, 'TAHTA') || (str_contains($text, 'TAHFIDZ') && str_contains($text, 'TAHSIN'));
+            if ($isCombinedTahta) {
+                continue;
+            }
+            if (str_contains($text, 'TAHFIDZ')) {
+                $g['score'] = $h['tahfidz_score'];
+                $g['kkm'] = $kkms['tahfidz'];
+                $hasTahfidz = true;
+            } elseif (str_contains($text, 'TAHSIN') && $h['tahsin_score'] !== null) {
+                $g['score'] = $h['tahsin_score'];
+                $g['kkm'] = $kkms['tahsin'];
+                $hasTahsin = true;
+            }
+            $filtered[] = $g;
+        }
+
+        if (!$hasTahfidz) {
+            $filtered[] = [
+                'subject_id'   => 'halaqah_tahfidz',
+                'subject_name' => 'Tahfidz (Halaqah)',
+                'subject_code' => 'TAHFIDZ',
+                'subject_type' => 'Halaqah',
+                'kkm'          => $kkms['tahfidz'],
+                'score'        => $h['tahfidz_score']
+            ];
+        }
+        if (!$hasTahsin && $h['tahsin_score'] !== null) {
+            $filtered[] = [
+                'subject_id'   => 'halaqah_tahsin',
+                'subject_name' => 'Tahsin (Halaqah)',
+                'subject_code' => 'TAHSIN',
+                'subject_type' => 'Halaqah',
+                'kkm'          => $kkms['tahsin'],
+                'score'        => $h['tahsin_score']
+            ];
+        }
+
+        return $filtered;
+    }
+
     // Helper: calculate ledger data
     private function getLedgerData(int $classId, int $monthNum, int $taId): array {
         $class = Database::fetch("SELECT name, unit_id FROM classes WHERE id = ?", [$classId]);
-        $unitId = $class['unit_id'] ?? 3;
+        $unitId = (int)($class['unit_id'] ?? 3);
+        $className = (string)($class['name'] ?? 'Kelas');
 
-        $subjects = Database::fetchAll("SELECT id, code, name FROM subjects WHERE unit_id = ? ORDER BY type ASC, name ASC", [$unitId]);
+        $subjectsRaw = Database::fetchAll("SELECT id, code, name FROM subjects WHERE unit_id = ? ORDER BY type ASC, name ASC", [$unitId]);
         
         $studentsRaw = Database::fetchAll(
             "SELECT s.id, s.nama, s.nis 
@@ -999,13 +1155,76 @@ class NilaiBulananController extends Controller {
         );
 
         $gradeMap = [];
+        $subjectsWithManualGrades = [];
         foreach ($gradesRaw as $gr) {
-            $gradeMap[$gr['student_id']][$gr['subject_id']] = (float)$gr['score'];
+            $gradeMap[(int)$gr['student_id']][(int)$gr['subject_id']] = (float)$gr['score'];
+            $subjectsWithManualGrades[(int)$gr['subject_id']] = true;
+        }
+
+        $studentIds = array_column($studentsRaw, 'id');
+        $halaqahMap = $this->getHalaqahMonthlyScoresForStudents($studentIds, $unitId, $taId, $monthNum, $className);
+        $hasAnyHalaqah = !empty($halaqahMap);
+        $hasAnyTahsin = false;
+        foreach ($halaqahMap as $hm) {
+            if ($hm['tahsin_score'] !== null) {
+                $hasAnyTahsin = true;
+                break;
+            }
+        }
+
+        $subjects = [];
+        $tahfidzSubjectId = null;
+        $tahsinSubjectId = null;
+        foreach ($subjectsRaw as $sub) {
+            $sid = (int)$sub['id'];
+            $text = strtoupper(trim(($sub['name'] ?? '') . ' ' . ($sub['code'] ?? '')));
+            $isCombinedTahta = str_contains($text, 'TAHTA') || (str_contains($text, 'TAHFIDZ') && str_contains($text, 'TAHSIN'));
+
+            if ($isCombinedTahta && $hasAnyHalaqah && empty($subjectsWithManualGrades[$sid])) {
+                continue;
+            }
+
+            if (str_contains($text, 'TAHFIDZ') && !str_contains($text, 'TAHSIN') && $tahfidzSubjectId === null) {
+                $tahfidzSubjectId = $sid;
+                $sub['is_halaqah'] = true;
+            } elseif (str_contains($text, 'TAHSIN') && !str_contains($text, 'TAHFIDZ') && $tahsinSubjectId === null) {
+                $tahsinSubjectId = $sid;
+                $sub['is_halaqah'] = true;
+            }
+            $subjects[] = $sub;
+        }
+
+        if ($hasAnyHalaqah && $tahfidzSubjectId === null) {
+            $tahfidzSubjectId = 'halaqah_tahfidz';
+            $subjects[] = [
+                'id'         => $tahfidzSubjectId,
+                'code'       => 'TAHFIDZ',
+                'name'       => 'Tahfidz (Otomatis Halaqah)',
+                'is_halaqah' => true
+            ];
+        }
+        if ($hasAnyTahsin && $tahsinSubjectId === null) {
+            $tahsinSubjectId = 'halaqah_tahsin';
+            $subjects[] = [
+                'id'         => $tahsinSubjectId,
+                'code'       => 'TAHSIN',
+                'name'       => 'Tahsin (Otomatis Halaqah)',
+                'is_halaqah' => true
+            ];
+        }
+
+        foreach ($halaqahMap as $sId => $hm) {
+            if ($tahfidzSubjectId !== null) {
+                $gradeMap[$sId][$tahfidzSubjectId] = $hm['tahfidz_score'];
+            }
+            if ($tahsinSubjectId !== null && $hm['tahsin_score'] !== null) {
+                $gradeMap[$sId][$tahsinSubjectId] = $hm['tahsin_score'];
+            }
         }
 
         $students = [];
         foreach ($studentsRaw as $st) {
-            $sId = $st['id'];
+            $sId = (int)$st['id'];
             $stGrades = $gradeMap[$sId] ?? [];
             $tot = array_sum($stGrades);
             $cnt = count($stGrades);
@@ -1022,7 +1241,7 @@ class NilaiBulananController extends Controller {
         }
 
         return [
-            'className' => $class['name'] ?? 'Kelas',
+            'className' => $className,
             'subjects'  => $subjects,
             'students'  => $students
         ];

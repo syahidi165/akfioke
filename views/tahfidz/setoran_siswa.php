@@ -99,7 +99,7 @@ $curMonth = (int)date('n');
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 18px;">
                     <div class="form-group" style="margin: 0;">
                         <label class="form-label" style="font-weight: 600; font-size: 0.85rem;">Pilih Santri <span style="color: #ef4444;">*</span></label>
-                        <select name="student_id" class="form-control" required>
+                        <select name="student_id" id="studentSelect" class="form-control" required onchange="updateTahfidzRumusAPreview('')">
                             <option value="">-- Pilih Santri di Halaqah --</option>
                             <?php foreach ($students as $st): ?>
                                 <option value="<?= $st['id'] ?>">
@@ -111,7 +111,7 @@ $curMonth = (int)date('n');
 
                     <div class="form-group" style="margin: 0;">
                         <label class="form-label" style="font-weight: 600; font-size: 0.85rem;">Bulan Setoran</label>
-                        <select name="month_num" class="form-control" required>
+                        <select name="month_num" id="monthSelect" class="form-control" required onchange="updateTahfidzRumusAPreview('')">
                             <?php foreach ($indoMonths as $mNum => $mName): ?>
                                 <option value="<?= $mNum ?>" <?= $mNum === $curMonth ? 'selected' : '' ?>><?= $mName ?></option>
                             <?php endforeach; ?>
@@ -129,11 +129,12 @@ $curMonth = (int)date('n');
                     </div>
 
                     <div class="form-group" style="margin: 0;">
-                        <label class="form-label" style="font-weight: 600; font-size: 0.85rem;">Kalkulasi Baris Mushaf</label>
-                        <div style="background: rgba(13, 148, 136, 0.06); border: 1px solid rgba(13, 148, 136, 0.2); border-radius: 6px; padding: 8px 12px; text-align: center;">
-                            <span id="lineCalcBadge" style="font-weight: 700; color: #0f766e; font-size: 0.95rem;">0 Baris (0 Halaman)</span>
-                            <div id="targetStatus" style="font-size: 0.75rem; color: var(--text-muted, #64748b); margin-top: 2px;">Standar Tuntas: &ge; 150 Baris (&frac12; Juz)</div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                            <label class="form-label" style="font-weight: 600; font-size: 0.85rem; margin: 0;">Jumlah Baris Setoran <span style="color: #ef4444;">*</span></label>
+                            <span id="lineCalcBadge" style="font-weight: 700; color: #0f766e; font-size: 0.78rem;">15 Baris (1 Hal)</span>
                         </div>
+                        <input type="number" name="lines_count" id="linesCount" class="form-control" value="15" min="1" max="6000" required oninput="updateTahfidzRumusAPreview('')">
+                        <div id="targetStatus" style="font-size: 0.74rem; color: var(--text-muted, #64748b); margin-top: 3px;">Otomatis dari Mushaf, atau ketik jumlah baris langsung</div>
                     </div>
                 </div>
 
@@ -182,39 +183,44 @@ $curMonth = (int)date('n');
                     </div>
                 </div>
 
-                <!-- Grid Baris 2.5: Evaluasi Nilai Tahfidz & Modul Tahsin -->
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 18px; background: rgba(13, 148, 136, 0.04); padding: 16px; border-radius: 8px; border: 1px dashed rgba(13, 148, 136, 0.35);">
-                    <div class="form-group" style="margin: 0;">
-                        <label class="form-label" style="font-weight: 600; font-size: 0.85rem; color: #0f766e;">
-                            <i class="fa-solid fa-spell-check" style="margin-right: 4px;"></i> Materi / Jilid Tahsin <span style="color: #ef4444;">*</span>
-                        </label>
-                        <select name="tahsin_level" id="tahsinLevel" class="form-control" required>
-                            <option value="Al-Qur'an Tartil">Al-Qur'an Tartil (Mushaf)</option>
-                            <option value="Tajwid & Gharib">Tajwid &amp; Gharib Al-Qur'an</option>
-                            <option value="Tahsin Jilid 6">Tahsin / Tilawati / Ummi Jilid 6</option>
-                            <option value="Tahsin Jilid 5">Tahsin / Tilawati / Ummi Jilid 5</option>
-                            <option value="Tahsin Jilid 4">Tahsin / Tilawati / Ummi Jilid 4</option>
-                            <option value="Tahsin Jilid 3">Tahsin / Tilawati / Ummi Jilid 3</option>
-                            <option value="Tahsin Jilid 2">Tahsin / Tilawati / Ummi Jilid 2</option>
-                            <option value="Tahsin Jilid 1">Tahsin / Tilawati / Ummi Jilid 1</option>
-                            <option value="Pra-Tahsin / Makharijul Huruf">Pra-Tahsin / Makharijul Huruf</option>
-                        </select>
+                <!-- Grid Baris 2.5: 2 Kolom Penilaian Berdampingan (Tahfidz Terkunci Rumus A & Tahsin) -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-bottom: 18px;">
+                    <!-- Kolom 1: Penilaian Tahfidz (Auto Rumus A Terkunci) -->
+                    <div style="background: rgba(79, 70, 229, 0.04); padding: 14px 16px; border-radius: 8px; border: 1px solid rgba(79, 70, 229, 0.25);">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                            <label class="form-label" style="font-weight: 700; font-size: 0.85rem; margin: 0; color: #4f46e5;">
+                                <i class="fa-solid fa-lock" style="margin-right: 4px;"></i> Kolom 1: Nilai Tahfidz (Rumus A Terkunci)
+                            </label>
+                            <span class="badge" style="background: #eef2ff; color: #4338ca; font-size: 0.7rem;">Otomatis Sistem</span>
+                        </div>
+                        <input type="number" step="0.1" min="0" max="100" name="tahfidz_score" id="tahfidzScore" class="form-control" value="0" readonly style="background: #f1f5f9; font-weight: 700; color: #312e81; cursor: not-allowed;">
+                        <div id="tahfidzFormulaHint" style="font-size: 0.75rem; color: #475569; margin-top: 6px;">
+                            Pilih santri untuk melihat target bulanan &amp; konversi otomatis Rumus A.
+                        </div>
                     </div>
 
-                    <div class="form-group" style="margin: 0;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                            <label class="form-label" style="font-weight: 600; font-size: 0.85rem; margin: 0; color: #0f766e;">Nilai Tahsin (0-100) <span style="color: #ef4444;">*</span></label>
+                    <!-- Kolom 2: Penilaian Tahsin (Input Guru Halaqah) -->
+                    <div style="background: rgba(13, 148, 136, 0.04); padding: 14px 16px; border-radius: 8px; border: 1px dashed rgba(13, 148, 136, 0.35);">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                            <label class="form-label" style="font-weight: 700; font-size: 0.85rem; margin: 0; color: #0f766e;">
+                                <i class="fa-solid fa-spell-check" style="margin-right: 4px;"></i> Kolom 2: Penilaian Tahsin
+                            </label>
                             <span style="font-size: 0.72rem; color: #64748b;">Makhraj, Mad, Tajwid</span>
                         </div>
-                        <input type="number" step="0.1" min="0" max="100" name="tahsin_score" id="tahsinScore" class="form-control" value="85" required>
-                    </div>
-
-                    <div class="form-group" style="margin: 0;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                            <label class="form-label" style="font-weight: 600; font-size: 0.85rem; margin: 0; color: #4f46e5;">Nilai Tahfidz (0-100) <span style="color: #ef4444;">*</span></label>
-                            <span style="font-size: 0.72rem; color: #64748b;">Kelancaran Hafalan</span>
+                        <div style="display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px;">
+                            <select name="tahsin_level" id="tahsinLevel" class="form-control" required>
+                                <option value="Al-Qur'an Tartil">Al-Qur'an Tartil (Mushaf)</option>
+                                <option value="Tajwid & Gharib">Tajwid &amp; Gharib Al-Qur'an</option>
+                                <option value="Tahsin Jilid 6">Tahsin / Tilawati / Ummi Jilid 6</option>
+                                <option value="Tahsin Jilid 5">Tahsin / Tilawati / Ummi Jilid 5</option>
+                                <option value="Tahsin Jilid 4">Tahsin / Tilawati / Ummi Jilid 4</option>
+                                <option value="Tahsin Jilid 3">Tahsin / Tilawati / Ummi Jilid 3</option>
+                                <option value="Tahsin Jilid 2">Tahsin / Tilawati / Ummi Jilid 2</option>
+                                <option value="Tahsin Jilid 1">Tahsin / Tilawati / Ummi Jilid 1</option>
+                                <option value="Pra-Tahsin / Makharijul Huruf">Pra-Tahsin / Makharijul Huruf</option>
+                            </select>
+                            <input type="number" step="0.1" min="0" max="100" name="tahsin_score" id="tahsinScore" class="form-control" value="85" placeholder="Nilai 0-100">
                         </div>
-                        <input type="number" step="0.1" min="0" max="100" name="tahfidz_score" id="tahfidzScore" class="form-control" value="85" required>
                     </div>
                 </div>
 
@@ -379,11 +385,11 @@ $curMonth = (int)date('n');
             </div>
 
             <div class="modal-body" style="padding: 20px;">
-                <!-- Row 1: Santri, Bulan, Kategori -->
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 16px;">
+                <!-- Row 1: Santri, Bulan, Kategori, Jumlah Baris -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px;">
                     <div class="form-group" style="margin: 0;">
                         <label class="form-label" style="font-weight: 600; font-size: 0.85rem;">Santri <span style="color: #ef4444;">*</span></label>
-                        <select name="student_id" id="edit_student_id" class="form-control" required>
+                        <select name="student_id" id="edit_student_id" class="form-control" required onchange="updateTahfidzRumusAPreview('edit_')">
                             <?php foreach ($students as $st): ?>
                                 <option value="<?= $st['id'] ?>">
                                     <?= SecurityHelper::escape($st['nama']) ?> (NIS: <?= SecurityHelper::escape($st['nis']) ?>)
@@ -394,7 +400,7 @@ $curMonth = (int)date('n');
 
                     <div class="form-group" style="margin: 0;">
                         <label class="form-label" style="font-weight: 600; font-size: 0.85rem;">Bulan Setoran <span style="color: #ef4444;">*</span></label>
-                        <select name="month_num" id="edit_month_num" class="form-control" required>
+                        <select name="month_num" id="edit_month_num" class="form-control" required onchange="updateTahfidzRumusAPreview('edit_')">
                             <?php foreach ($indoMonths as $mNum => $mName): ?>
                                 <option value="<?= $mNum ?>"><?= $mName ?></option>
                             <?php endforeach; ?>
@@ -409,6 +415,11 @@ $curMonth = (int)date('n');
                             <option value="SHSL">SHSL (Susah Hafal Susah Lupa)</option>
                             <option value="SHML">SHML (Susah Hafal Mudah Lupa)</option>
                         </select>
+                    </div>
+
+                    <div class="form-group" style="margin: 0;">
+                        <label class="form-label" style="font-weight: 600; font-size: 0.85rem;">Jumlah Baris <span style="color: #ef4444;">*</span></label>
+                        <input type="number" name="lines_count" id="edit_lines_count" class="form-control" value="15" min="1" max="6000" required oninput="updateTahfidzRumusAPreview('edit_')">
                     </div>
                 </div>
 
@@ -459,7 +470,7 @@ $curMonth = (int)date('n');
                     </div>
                 </div>
 
-                <!-- Row 2.5: Evaluasi Tahsin & Nilai Tahfidz -->
+                <!-- Row 2.5: Evaluasi Tahsin & Nilai Tahfidz (Rumus A Terkunci) -->
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px;">
                     <div class="form-group" style="margin: 0;">
                         <label class="form-label" style="font-weight: 600; font-size: 0.8125rem; color: #0f766e;">Materi / Jilid Tahsin</label>
@@ -477,11 +488,14 @@ $curMonth = (int)date('n');
                     </div>
                     <div class="form-group" style="margin: 0;">
                         <label class="form-label" style="font-weight: 600; font-size: 0.8125rem; color: #0f766e;">Nilai Tahsin (0-100)</label>
-                        <input type="number" step="0.1" min="0" max="100" name="tahsin_score" id="edit_tahsin_score" class="form-control" value="85" required>
+                        <input type="number" step="0.1" min="0" max="100" name="tahsin_score" id="edit_tahsin_score" class="form-control" value="85" placeholder="Nilai 0-100">
                     </div>
                     <div class="form-group" style="margin: 0;">
-                        <label class="form-label" style="font-weight: 600; font-size: 0.8125rem; color: #4f46e5;">Nilai Tahfidz (0-100)</label>
-                        <input type="number" step="0.1" min="0" max="100" name="tahfidz_score" id="edit_tahfidz_score" class="form-control" value="85" required>
+                        <label class="form-label" style="font-weight: 600; font-size: 0.8125rem; color: #4f46e5;">
+                            <i class="fa-solid fa-lock"></i> Nilai Tahfidz (Rumus A)
+                        </label>
+                        <input type="number" step="0.1" min="0" max="100" name="tahfidz_score" id="edit_tahfidz_score" class="form-control" value="0" readonly style="background: #f1f5f9; font-weight: 700; color: #312e81; cursor: not-allowed;">
+                        <div id="edit_tahfidzFormulaHint" style="font-size: 0.72rem; color: #475569; margin-top: 4px;"></div>
                     </div>
                 </div>
 
@@ -502,6 +516,9 @@ $curMonth = (int)date('n');
 </div>
 
 <script>
+const STUDENT_TARGETS = <?= json_encode($studentTargets ?? [], JSON_UNESCAPED_UNICODE) ?>;
+let editingOriginalLines = 0;
+
 function toggleExamJuz(cb) {
     const group = document.getElementById('examJuzGroup');
     if (group) group.style.display = cb.checked ? 'block' : 'none';
@@ -533,7 +550,7 @@ function handleSurahChange(type, prefix) {
         inputElem.value = verses;
     }
 
-    calculateLines(prefix);
+    calculateLines(prefix, true);
 }
 
 function validateAyahInput(input) {
@@ -548,12 +565,56 @@ function validateAyahInput(input) {
     }
 }
 
-function calculateLines(prefix) {
+function updateTahfidzRumusAPreview(prefix) {
     prefix = prefix || '';
+    const studentEl = document.getElementById(prefix === 'edit_' ? 'edit_student_id' : 'studentSelect');
+    const monthEl = document.getElementById(prefix === 'edit_' ? 'edit_month_num' : 'monthSelect');
+    const linesEl = document.getElementById(prefix === 'edit_' ? 'edit_lines_count' : 'linesCount');
+    const scoreEl = document.getElementById(prefix === 'edit_' ? 'edit_tahfidz_score' : 'tahfidzScore');
+    const hintEl = document.getElementById(prefix === 'edit_' ? 'edit_tahfidzFormulaHint' : 'tahfidzFormulaHint');
+    const statusEl = document.getElementById(prefix + 'targetStatus');
+
+    const sid = studentEl ? parseInt(studentEl.value, 10) : 0;
+    const mNum = monthEl ? parseInt(monthEl.value, 10) : 0;
+    const inputLines = linesEl ? (parseFloat(linesEl.value) || 0) : 0;
+
+    if (!sid || !STUDENT_TARGETS[sid]) {
+        if (scoreEl) scoreEl.value = 0;
+        if (hintEl) hintEl.innerHTML = 'Pilih santri untuk melihat target bulanan &amp; konversi otomatis Rumus A.';
+        return;
+    }
+
+    const t = STUDENT_TARGETS[sid];
+    const monthlyTarget = parseFloat(t.monthly_lines) || 30;
+    let existingLines = (t.existing_lines_by_month && t.existing_lines_by_month[mNum]) ? parseFloat(t.existing_lines_by_month[mNum]) : 0;
+    if (prefix === 'edit_') {
+        existingLines = Math.max(0, existingLines - editingOriginalLines);
+    }
+    const totalMonthLines = existingLines + inputLines;
+    const rawScore = monthlyTarget > 0 ? Math.min(100, (totalMonthLines / monthlyTarget) * 100) : 0;
+    const finalScore = Math.round(rawScore * 10) / 10;
+
+    if (scoreEl) scoreEl.value = finalScore;
+    if (hintEl) {
+        hintEl.innerHTML = 'Target ' + (t.grade_code || '') + ': <strong>' + monthlyTarget + ' baris/bln</strong> (' + t.annual_lines + ' ÷ ' + t.effective_months + ' bln)<br>' +
+            'Akumulasi bulan ini: <strong>' + totalMonthLines + '</strong> baris &rarr; <strong>(' + totalMonthLines + ' ÷ ' + monthlyTarget + ') × 100 = ' + finalScore + '</strong>';
+    }
+    if (statusEl) {
+        if (totalMonthLines >= monthlyTarget) {
+            statusEl.innerHTML = '<strong style="color:#10b981;">&#10003; Target bulanan tercapai (' + totalMonthLines + '/' + monthlyTarget + ' baris)</strong>';
+        } else {
+            statusEl.innerHTML = 'Target bulanan: ' + totalMonthLines + '/' + monthlyTarget + ' baris';
+        }
+    }
+}
+
+function calculateLines(prefix, syncInput) {
+    prefix = prefix || '';
+    if (typeof syncInput === 'undefined') syncInput = true;
     const s1Elem = document.getElementById(prefix + 'surahStart') || document.getElementById(prefix + 'surah_start');
     const s2Elem = document.getElementById(prefix + 'surahEnd') || document.getElementById(prefix + 'surah_end');
     const badge = document.getElementById(prefix + 'lineCalcBadge');
-    const targetStatus = document.getElementById(prefix + 'targetStatus');
+    const linesEl = document.getElementById(prefix === 'edit_' ? 'edit_lines_count' : 'linesCount');
 
     if (!s1Elem || !s2Elem || !badge) return;
     const s1 = s1Elem.value;
@@ -563,40 +624,38 @@ function calculateLines(prefix) {
         .then(res => res.json())
         .then(data => {
             if (data.success) {
-                badge.innerText = data.lines + ' Baris (' + data.pages + ' Halaman)';
-                if (data.lines >= 150) {
-                    badge.style.color = '#10b981';
-                    if (targetStatus) targetStatus.innerHTML = '<strong style="color: #10b981;">&#10003; Memenuhi Standar Tuntas (&ge; 150 Baris)</strong>';
-                } else {
-                    badge.style.color = '#d97706';
-                    if (targetStatus) targetStatus.innerHTML = 'Standar Tuntas: &ge; 150 Baris (' + (150 - data.lines) + ' baris lagi)';
+                badge.innerText = data.lines + ' Baris (' + data.pages + ' Hal)';
+                if (syncInput && linesEl) {
+                    linesEl.value = data.lines;
                 }
+                updateTahfidzRumusAPreview(prefix);
             }
         })
         .catch(err => console.error(err));
 }
 
 function openEditSetoranModal(log) {
+    editingOriginalLines = parseFloat(log.lines_count) || 0;
     document.getElementById('edit_id').value = log.id;
     document.getElementById('edit_student_id').value = log.student_id;
     document.getElementById('edit_month_num').value = log.month_num;
     document.getElementById('edit_student_type').value = log.student_type || 'MHML';
     document.getElementById('edit_tutor_notes').value = log.tutor_notes || '';
 
+    const editLinesEl = document.getElementById('edit_lines_count');
+    if (editLinesEl) editLinesEl.value = log.lines_count || 15;
+
     const tLevel = document.getElementById('edit_tahsin_level');
     const tScore = document.getElementById('edit_tahsin_score');
     const tfScore = document.getElementById('edit_tahfidz_score');
     if (tLevel) tLevel.value = log.tahsin_level || "Al-Qur'an Tartil";
-    if (tScore) tScore.value = log.tahsin_score !== null && log.tahsin_score !== undefined ? log.tahsin_score : 85;
-    if (tfScore) tfScore.value = log.tahfidz_score !== null && log.tahfidz_score !== undefined ? log.tahfidz_score : 85;
+    if (tScore) tScore.value = log.tahsin_score !== null && log.tahsin_score !== undefined ? log.tahsin_score : '';
+    if (tfScore) tfScore.value = log.tahfidz_score !== null && log.tahfidz_score !== undefined ? log.tahfidz_score : 0;
 
     const sStart = document.getElementById('edit_surah_start');
     const sEnd = document.getElementById('edit_surah_end');
     if (sStart) sStart.value = log.surah_start;
     if (sEnd) sEnd.value = log.surah_end;
-
-    handleSurahChange('start', 'edit_');
-    handleSurahChange('end', 'edit_');
 
     const aStart = document.getElementById('edit_ayah_start');
     const aEnd = document.getElementById('edit_ayah_end');
@@ -606,7 +665,8 @@ function openEditSetoranModal(log) {
     validateAyahInput(aStart);
     validateAyahInput(aEnd);
 
-    calculateLines('edit_');
+    calculateLines('edit_', false);
+    updateTahfidzRumusAPreview('edit_');
     document.getElementById('editSetoranModal').classList.add('active');
 }
 
@@ -617,6 +677,7 @@ function closeEditSetoranModal() {
 document.addEventListener('DOMContentLoaded', function() {
     handleSurahChange('start', '');
     handleSurahChange('end', '');
-    calculateLines('');
+    calculateLines('', true);
+    updateTahfidzRumusAPreview('');
 });
 </script>

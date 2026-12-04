@@ -210,8 +210,11 @@ $nilaiTerendah = !empty($allAvgs) ? min($allAvgs) : 0;
                             <th style="font-weight: normal; color: var(--text-muted, #94a3b8);">-</th>
                         <?php else: ?>
                             <?php foreach ($subjects as $sub): ?>
-                                <th title="<?= SecurityHelper::escape($sub['name']) ?>" style="font-size: 0.75rem; padding: 6px 4px; white-space: nowrap;">
+                                <th title="<?= SecurityHelper::escape($sub['name']) ?>" style="font-size: 0.75rem; padding: 6px 4px; white-space: nowrap; <?= !empty($sub['is_halaqah']) ? 'background: rgba(13, 148, 136, 0.08); color: #0f766e;' : '' ?>">
                                     <code><?= SecurityHelper::escape($sub['code']) ?></code>
+                                    <?php if (!empty($sub['is_halaqah'])): ?>
+                                        <div style="font-size: 0.62rem; font-weight: 600; color: #0d9488; line-height: 1.1;">Halaqah</div>
+                                    <?php endif; ?>
                                 </th>
                             <?php endforeach; ?>
                         <?php endif; ?>

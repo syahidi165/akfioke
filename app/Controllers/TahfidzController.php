@@ -35,6 +35,178 @@ class TahfidzController extends Controller {
         } catch (\Throwable $e) {}
     }
 
+    /**
+     * Pastikan kolom effective_months tersedia di tabel tahfidz_targets (default 10 bulan efektif).
+     */
+    public static function ensureTargetEffectiveMonthsColumn(): void {
+        try {
+            $chk = Database::fetch("SHOW COLUMNS FROM tahfidz_targets LIKE 'effective_months'");
+            if (!$chk) {
+                Database::execute("ALTER TABLE tahfidz_targets ADD COLUMN effective_months INT(11) NOT NULL DEFAULT 10 AFTER target_lines");
+            }
+        } catch (\Throwable $e) {}
+    }
+
+    /**
+     * Resolusi target baris tahunan & bulanan berdasarkan nama kelas dan unit.
+     */
+    public static function resolveMonthlyTargetLinesForClassName(string $className, int $unitId, int $taId): array {
+        self::ensureTargetEffectiveMonthsColumn();
+        $targets = Database::fetchAll(
+            "SELECT grade_or_employee_id, target_lines, effective_months
+             FROM tahfidz_targets
+             WHERE academic_year_id = ? AND target_for = 'Siswa' AND unit_id = ?",
+            [$taId, $unitId]
+        );
+        $byCode = [];
+        foreach ($targets as $t) {
+            $byCode[strtoupper(trim((string)$t['grade_or_employee_id']))] = $t;
+        }
+
+        $cn = strtoupper(trim($className));
+        $candidateCode = '';
+        if ($cn !== '') {
+            if (preg_match('/\bKB\b/i', $cn) || str_contains($cn, 'KELOMPOK BERMAIN')) {
+                $candidateCode = 'KB';
+            } elseif (preg_match('/\bTK\s*A\b/i', $cn)) {
+                $candidateCode = 'TK A';
+            } elseif (preg_match('/\bTK\s*B\b/i', $cn)) {
+                $candidateCode = 'TK B';
+            } elseif (preg_match('/\b(10|11|12|X|XI|XII)\b/i', $cn, $m)) {
+                $rom = ['X' => 10, 'XI' => 11, 'XII' => 12];
+                $num = $rom[strtoupper($m[1])] ?? (int)$m[1];
+                $candidateCode = 'SMA ' . $num;
+            } elseif (preg_match('/\b([7-9]|VII|VIII|IX)\b/i', $cn, $m)) {
+                $rom = ['VII' => 7, 'VIII' => 8, 'IX' => 9];
+                $num = $rom[strtoupper($m[1])] ?? (int)$m[1];
+                $candidateCode = 'SMP ' . $num;
+            } elseif (preg_match('/\b([1-6]|I|II|III|IV|V|VI)\b/i', $cn, $m)) {
+                $rom = ['I' => 1, 'II' => 2, 'III' => 3, 'IV' => 4, 'V' => 5, 'VI' => 6];
+                $num = $rom[strtoupper($m[1])] ?? (int)$m[1];
+                $candidateCode = 'SD ' . $num;
+            } elseif (preg_match('/(\d+)/', $cn, $m)) {
+                $num = (int)$m[1];
+                if ($num >= 10 && $num <= 12) {
+                    $candidateCode = 'SMA ' . $num;
+                } elseif ($num >= 7 && $num <= 9) {
+                    $candidateCode = 'SMP ' . $num;
+                } elseif ($num >= 1 && $num <= 6) {
+                    $candidateCode = 'SD ' . $num;
+                }
+            }
+        }
+
+        $matched = ($candidateCode !== '' && isset($byCode[$candidateCode])) ? $byCode[$candidateCode] : null;
+        if (!$matched && !empty($targets)) {
+            $matched = $targets[0];
+            $candidateCode = (string)$matched['grade_or_employee_id'];
+        }
+
+        if ($matched) {
+            $annual = max(1, (int)$matched['target_lines']);
+            $months = max(1, min(12, (int)($matched['effective_months'] ?? 10)));
+            return [
+                'annual_lines'     => $annual,
+                'effective_months' => $months,
+                'monthly_lines'    => round($annual / $months, 2),
+                'grade_code'       => (string)($matched['grade_or_employee_id'] ?? $candidateCode)
+            ];
+        }
+
+        // Fallback default jenjang apabila koordinator belum menyimpan tahfidz_targets
+        $defaultAnnual = 300;
+        if (str_starts_with($candidateCode, 'KB')) {
+            $defaultAnnual = 50;
+        } elseif (str_starts_with($candidateCode, 'TK')) {
+            $defaultAnnual = 100;
+        } elseif (str_starts_with($candidateCode, 'SMP')) {
+            $defaultAnnual = 450;
+        } elseif (str_starts_with($candidateCode, 'SMA')) {
+            $defaultAnnual = 600;
+        } elseif ($unitId === 1) {
+            $defaultAnnual = 50;
+        } elseif ($unitId === 2) {
+            $defaultAnnual = 100;
+        } elseif ($unitId === 4) {
+            $defaultAnnual = 450;
+        } elseif ($unitId === 5) {
+            $defaultAnnual = 600;
+        }
+
+        return [
+            'annual_lines'     => $defaultAnnual,
+            'effective_months' => 10,
+            'monthly_lines'    => round($defaultAnnual / 10, 2),
+            'grade_code'       => $candidateCode !== '' ? $candidateCode : 'DEFAULT'
+        ];
+    }
+
+    /**
+     * Resolusi target baris bulanan untuk seorang santri berdasarkan kelas aktifnya.
+     */
+    public static function resolveMonthlyTargetLinesForStudent(int $studentId, int $unitId, int $taId): array {
+        $cls = Database::fetch(
+            "SELECT c.name, c.unit_id
+             FROM class_students cs
+             JOIN classes c ON cs.class_id = c.id
+             WHERE cs.student_id = ? AND cs.status = 'Aktif'
+             ORDER BY (cs.academic_year_id = ?) DESC, cs.id DESC
+             LIMIT 1",
+            [$studentId, $taId]
+        );
+        $className = (string)($cls['name'] ?? '');
+        $effectiveUnitId = !empty($cls['unit_id']) ? (int)$cls['unit_id'] : $unitId;
+        if ($effectiveUnitId <= 0) {
+            $st = Database::fetch("SELECT unit_id FROM students WHERE id = ?", [$studentId]);
+            $effectiveUnitId = (int)($st['unit_id'] ?? 3);
+        }
+        return self::resolveMonthlyTargetLinesForClassName($className, $effectiveUnitId, $taId);
+    }
+
+    /**
+     * Rumus A (Proporsional Langsung):
+     * Nilai Tahfidz = min(100, round((baris / target_bulanan) * 100, 1))
+     */
+    public static function calculateTahfidzScoreRumusA(float $linesCount, float $monthlyTargetLines): float {
+        if ($monthlyTargetLines <= 0) {
+            return 0.0;
+        }
+        $score = ($linesCount / $monthlyTargetLines) * 100.0;
+        return round(max(0.0, min(100.0, $score)), 1);
+    }
+
+    /**
+     * Hitung ulang & sinkronkan nilai Tahfidz (Rumus A terkunci) untuk seluruh setoran santri pada bulan tertentu.
+     */
+    public static function recalculateStudentMonthlyTahfidzScores(int $studentId, int $unitId, int $taId, int $monthNum): array {
+        $target = self::resolveMonthlyTargetLinesForStudent($studentId, $unitId, $taId);
+        $row = Database::fetch(
+            "SELECT COALESCE(SUM(lines_count), 0) AS total_lines
+             FROM tahfidz_setoran_siswa
+             WHERE student_id = ? AND academic_year_id = ? AND month_num = ?",
+            [$studentId, $taId, $monthNum]
+        );
+        $totalLines = (float)($row['total_lines'] ?? 0);
+        $monthlyTarget = (float)$target['monthly_lines'];
+        $score = self::calculateTahfidzScoreRumusA($totalLines, $monthlyTarget);
+        $isCompleted = ($monthlyTarget > 0 && $totalLines >= $monthlyTarget) ? 1 : 0;
+
+        Database::execute(
+            "UPDATE tahfidz_setoran_siswa
+             SET tahfidz_score = ?, is_completed = ?
+             WHERE student_id = ? AND academic_year_id = ? AND month_num = ?",
+            [$score, $isCompleted, $studentId, $taId, $monthNum]
+        );
+
+        return [
+            'total_lines'    => (int)$totalLines,
+            'monthly_target' => $monthlyTarget,
+            'tahfidz_score'  => $score,
+            'is_completed'   => $isCompleted,
+            'grade_code'     => $target['grade_code']
+        ];
+    }
+
     // --- 1. SETORAN BULANAN SISWA (GURU TAHFIDZ) ---
     public function setoranSiswa(): void {
         $this->requireRole(['guru_tahfidz', 'koor_tahfidz']);
@@ -72,6 +244,7 @@ class TahfidzController extends Controller {
 
         $students = [];
         $setoranLogs = [];
+        $studentTargets = [];
         if ($currentHalaqah) {
             $students = Database::fetchAll(
                 "SELECT s.*, c.name as class_name FROM tahfidz_halaqah_members m 
@@ -93,6 +266,30 @@ class TahfidzController extends Controller {
                  ORDER BY ss.id DESC",
                 [$currentHalaqah['id'], $taId]
             );
+
+            $monthlyRows = Database::fetchAll(
+                "SELECT student_id, month_num, COALESCE(SUM(lines_count), 0) AS sum_lines
+                 FROM tahfidz_setoran_siswa
+                 WHERE academic_year_id = ? AND halaqah_id = ?
+                 GROUP BY student_id, month_num",
+                [$taId, $currentHalaqah['id']]
+            );
+            $linesByStudentMonth = [];
+            foreach ($monthlyRows as $mr) {
+                $linesByStudentMonth[(int)$mr['student_id']][(int)$mr['month_num']] = (int)$mr['sum_lines'];
+            }
+
+            foreach ($students as $st) {
+                $sid = (int)$st['id'];
+                $targetInfo = self::resolveMonthlyTargetLinesForClassName((string)($st['class_name'] ?? ''), (int)$unitId, (int)$taId);
+                $studentTargets[$sid] = [
+                    'annual_lines'             => $targetInfo['annual_lines'],
+                    'effective_months'         => $targetInfo['effective_months'],
+                    'monthly_lines'            => $targetInfo['monthly_lines'],
+                    'grade_code'               => $targetInfo['grade_code'],
+                    'existing_lines_by_month'  => $linesByStudentMonth[$sid] ?? []
+                ];
+            }
         }
 
         $surahs = Database::fetchAll("SELECT * FROM mushaf_surahs ORDER BY surah_number ASC");
@@ -103,7 +300,8 @@ class TahfidzController extends Controller {
             'halaqahList'    => $halaqahList,
             'students'       => $students,
             'setoranLogs'    => $setoranLogs,
-            'surahs'         => $surahs
+            'surahs'         => $surahs,
+            'studentTargets' => $studentTargets
         ]);
     }
 
@@ -145,30 +343,29 @@ class TahfidzController extends Controller {
         }
 
         $pagesCount = max(1, ($pageEnd - $pageStart + 1));
-        $linesCount = $pagesCount * 15;
-        $isCompleted = $linesCount >= 150 ? 1 : 0; // Tuntas minimal 150 baris (setengah juz)
+        $manualLines = (int)($_POST['lines_count'] ?? 0);
+        $linesCount = $manualLines > 0 ? $manualLines : ($pagesCount * 15);
+        $unitId = (int)Auth::unitId();
 
-        // Hitung / validasi nilai Tahfidz & Tahsin (0 - 100)
-        $defaultTahfidzScore = $isCompleted ? 88.0 : min(84.0, max(72.0, round(($linesCount / 150) * 85, 1)));
-        $tahfidzScore = ($rawTahfidzScore !== '' && $rawTahfidzScore !== null)
-            ? max(0.0, min(100.0, (float)$rawTahfidzScore))
-            : $defaultTahfidzScore;
+        // Kunci murni server-side: nilai Tahfidz dihitung dengan Rumus A setelah INSERT (akumulasi bulanan)
         $tahsinScore = ($rawTahsinScore !== '' && $rawTahsinScore !== null)
             ? max(0.0, min(100.0, (float)$rawTahsinScore))
-            : $tahfidzScore;
+            : null;
 
         Database::execute(
             "INSERT INTO tahfidz_setoran_siswa 
                 (halaqah_id, student_id, academic_year_id, month_num, student_type, surah_start, ayah_start, page_start, surah_end, ayah_end, page_end, lines_count, is_completed, tahfidz_score, tahsin_level, tahsin_score, is_exam_prep, exam_juz, tutor_notes, created_by_user_id) 
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [$halaqahId, $studentId, $taId, $monthNum, $studentType, $surahStart, $ayahStart, $pageStart, $surahEnd, $ayahEnd, $pageEnd, $linesCount, $isCompleted, $tahfidzScore, $tahsinLevel, $tahsinScore, $isExamPrep, $examJuz, $tutorNotes, $userId]
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)",
+            [$halaqahId, $studentId, $taId, $monthNum, $studentType, $surahStart, $ayahStart, $pageStart, $surahEnd, $ayahEnd, $pageEnd, $linesCount, $tahsinLevel, $tahsinScore, $isExamPrep, $examJuz, $tutorNotes, $userId]
         );
 
         $setoranId = Database::lastInsertId();
+        $recalc = self::recalculateStudentMonthlyTahfidzScores($studentId, $unitId, (int)$taId, $monthNum);
+        $tahfidzScore = $recalc['tahfidz_score'];
+        $isCompleted = $recalc['is_completed'];
 
         // Jika persiapan ujian, otomatis buat antrean ujian untuk Tutor Siswa!
         if ($isExamPrep && $examJuz) {
-            $unitId = Auth::unitId();
             Database::execute(
                 "INSERT INTO tahfidz_exams (student_id, unit_id, academic_year_id, proposed_by_tutor_id, juz_number, status, notes) 
                  VALUES (?, ?, ?, ?, ?, 'Menunggu', ?)",
@@ -178,12 +375,15 @@ class TahfidzController extends Controller {
 
         AuditLog::log('SAVE_SETORAN_SISWA', 'tahfidz_setoran_siswa', $setoranId, null, [
             'lines' => $linesCount,
+            'monthly_total_lines' => $recalc['total_lines'],
+            'monthly_target' => $recalc['monthly_target'],
             'is_completed' => $isCompleted,
             'tahfidz_score' => $tahfidzScore,
             'tahsin_score' => $tahsinScore,
             'tahsin_level' => $tahsinLevel
         ]);
-        $this->setFlash('success', "Setoran hafalan & nilai tahsin santri berhasil disimpan ({$linesCount} baris | Tahfidz: {$tahfidzScore} | Tahsin: {$tahsinScore}).");
+        $tahsinLabel = $tahsinScore !== null ? $tahsinScore : '-';
+        $this->setFlash('success', "Setoran santri disimpan (+{$linesCount} baris | Total bulan ini: {$recalc['total_lines']}/{$recalc['monthly_target']} baris | Tahfidz Rumus A: {$tahfidzScore} | Tahsin: {$tahsinLabel}).");
         $this->redirect(Auth::baseUrl() . '/tahfidz/setoran-siswa');
     }
 
@@ -227,36 +427,43 @@ class TahfidzController extends Controller {
         }
 
         $pagesCount = max(1, ($pageEnd - $pageStart + 1));
-        $linesCount = $pagesCount * 15;
-        $isCompleted = $linesCount >= 150 ? 1 : 0;
+        $manualLines = (int)($_POST['lines_count'] ?? 0);
+        $linesCount = $manualLines > 0 ? $manualLines : ($pagesCount * 15);
+        $unitId = (int)Auth::unitId();
 
-        $defaultTahfidzScore = $isCompleted ? 88.0 : min(84.0, max(72.0, round(($linesCount / 150) * 85, 1)));
-        $tahfidzScore = ($rawTahfidzScore !== '' && $rawTahfidzScore !== null)
-            ? max(0.0, min(100.0, (float)$rawTahfidzScore))
-            : ($old['tahfidz_score'] !== null ? (float)$old['tahfidz_score'] : $defaultTahfidzScore);
         $tahsinScore = ($rawTahsinScore !== '' && $rawTahsinScore !== null)
             ? max(0.0, min(100.0, (float)$rawTahsinScore))
-            : ($old['tahsin_score'] !== null ? (float)$old['tahsin_score'] : $tahfidzScore);
+            : null;
 
         Database::execute(
             "UPDATE tahfidz_setoran_siswa SET 
                 student_id = ?, month_num = ?, student_type = ?, 
                 surah_start = ?, ayah_start = ?, page_start = ?, 
                 surah_end = ?, ayah_end = ?, page_end = ?, 
-                lines_count = ?, is_completed = ?, 
-                tahfidz_score = ?, tahsin_level = ?, tahsin_score = ?, 
+                lines_count = ?, 
+                tahsin_level = ?, tahsin_score = ?, 
                 tutor_notes = ? 
              WHERE id = ?",
-            [$studentId, $monthNum, $studentType, $surahStart, $ayahStart, $pageStart, $surahEnd, $ayahEnd, $pageEnd, $linesCount, $isCompleted, $tahfidzScore, $tahsinLevel, $tahsinScore, $tutorNotes, $id]
+            [$studentId, $monthNum, $studentType, $surahStart, $ayahStart, $pageStart, $surahEnd, $ayahEnd, $pageEnd, $linesCount, $tahsinLevel, $tahsinScore, $tutorNotes, $id]
         );
+
+        // Hitung ulang kombinasi baru & kombinasi lama jika siswa/bulan berubah
+        $taId = (int)$old['academic_year_id'];
+        if ((int)$old['student_id'] !== $studentId || (int)$old['month_num'] !== $monthNum) {
+            self::recalculateStudentMonthlyTahfidzScores((int)$old['student_id'], $unitId, $taId, (int)$old['month_num']);
+        }
+        $recalc = self::recalculateStudentMonthlyTahfidzScores($studentId, $unitId, $taId, $monthNum);
+        $tahfidzScore = $recalc['tahfidz_score'];
 
         AuditLog::log('UPDATE_SETORAN_SISWA', 'tahfidz_setoran_siswa', $id, $old, [
             'lines' => $linesCount,
+            'monthly_total_lines' => $recalc['total_lines'],
             'tahfidz_score' => $tahfidzScore,
             'tahsin_score' => $tahsinScore,
             'tahsin_level' => $tahsinLevel
         ]);
-        $this->setFlash('success', "Catatan riwayat setoran & nilai tahsin santri berhasil diperbarui ({$linesCount} baris | Tahfidz: {$tahfidzScore} | Tahsin: {$tahsinScore}).");
+        $tahsinLabel = $tahsinScore !== null ? $tahsinScore : '-';
+        $this->setFlash('success', "Catatan setoran diperbarui ({$linesCount} baris | Total bulan ini: {$recalc['total_lines']}/{$recalc['monthly_target']} baris | Tahfidz Rumus A: {$tahfidzScore} | Tahsin: {$tahsinLabel}).");
         $this->redirect(Auth::baseUrl() . '/tahfidz/setoran-siswa');
     }
 
@@ -273,6 +480,7 @@ class TahfidzController extends Controller {
         $this->assertStudentAccess((int)$old['student_id']);
 
         Database::execute("DELETE FROM tahfidz_setoran_siswa WHERE id = ?", [$id]);
+        self::recalculateStudentMonthlyTahfidzScores((int)$old['student_id'], (int)Auth::unitId(), (int)$old['academic_year_id'], (int)$old['month_num']);
         AuditLog::log('DELETE_SETORAN_SISWA', 'tahfidz_setoran_siswa', $id, $old, null);
         $this->setFlash('success', 'Catatan riwayat setoran santri berhasil dihapus.');
         $this->redirect(Auth::baseUrl() . '/tahfidz/setoran-siswa');
@@ -1585,6 +1793,7 @@ class TahfidzController extends Controller {
     // --- 6. TARGET TAHUNAN CAPAIAN TAHFIDZ SISWA PER JENJANG/SATUAN ---
     public function targetSiswa(): void {
         $this->requireRole(['koor_tahfidz', 'kepala_sekolah', 'deputi_pendidikan', 'direktur_pendidikan', 'operator_yayasan']);
+        self::ensureTargetEffectiveMonthsColumn();
         $taId = Auth::academicYearId();
         
         $userUnitId = (int)Auth::unitId();
@@ -1715,6 +1924,7 @@ class TahfidzController extends Controller {
 
     public function saveTargetSiswa(): void {
         $this->requireRole(['koor_tahfidz', 'kepala_sekolah', 'deputi_pendidikan', 'direktur_pendidikan', 'operator_yayasan']);
+        self::ensureTargetEffectiveMonthsColumn();
         $taId = Auth::academicYearId();
         $activeRole = Auth::activeRoleName();
         $unitId = (int)($_POST['unit_id'] ?? Auth::unitId());
@@ -1733,7 +1943,8 @@ class TahfidzController extends Controller {
 
         if (is_array($grades)) {
             foreach ($grades as $gradeCode => $val) {
-                $targetLines = (int)($val['target_lines'] ?? 300);
+                $targetLines = max(1, (int)($val['target_lines'] ?? 300));
+                $effectiveMonths = max(1, min(12, (int)($val['effective_months'] ?? 10)));
                 $baselineInfo = trim($val['baseline_info'] ?? '');
                 $targetInfo = trim($val['target_info'] ?? '');
 
@@ -1744,14 +1955,14 @@ class TahfidzController extends Controller {
 
                 if ($existing) {
                     Database::execute(
-                        "UPDATE tahfidz_targets SET target_lines = ?, baseline_info = ?, target_info = ? WHERE id = ?",
-                        [$targetLines, $baselineInfo, $targetInfo, $existing['id']]
+                        "UPDATE tahfidz_targets SET target_lines = ?, effective_months = ?, baseline_info = ?, target_info = ? WHERE id = ?",
+                        [$targetLines, $effectiveMonths, $baselineInfo, $targetInfo, $existing['id']]
                     );
                 } else {
                     Database::execute(
-                        "INSERT INTO tahfidz_targets (academic_year_id, target_for, unit_id, grade_or_employee_id, target_lines, baseline_info, target_info) 
-                         VALUES (?, 'Siswa', ?, ?, ?, ?, ?)",
-                        [$taId, $unitId, (string)$gradeCode, $targetLines, $baselineInfo, $targetInfo]
+                        "INSERT INTO tahfidz_targets (academic_year_id, target_for, unit_id, grade_or_employee_id, target_lines, effective_months, baseline_info, target_info) 
+                         VALUES (?, 'Siswa', ?, ?, ?, ?, ?, ?)",
+                        [$taId, $unitId, (string)$gradeCode, $targetLines, $effectiveMonths, $baselineInfo, $targetInfo]
                     );
                 }
             }

@@ -331,4 +331,12 @@ try {
     echo "[SKIP] Migrasi teacher_subjects.deputi_kpi_category: " . $e->getMessage() . "\n";
 }
 
+// 24. Migrasi tahfidz_targets.effective_months (Pembagi Bulan Efektif Target Tahfidz)
+try {
+    require_once __DIR__ . '/migrate_tahfidz_effective_months.php';
+    echo "[OK] Migrasi tahfidz_targets.effective_months selesai.\n";
+} catch (\Throwable $e) {
+    echo "[SKIP] Migrasi tahfidz_targets.effective_months: " . $e->getMessage() . "\n";
+}
+
 echo "=== MIGRASI SELESAI DENGAN SUKSES! ===\n";
