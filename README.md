@@ -1,7 +1,7 @@
 # MASEKO / AKFIOKE — Sistem Manajemen Sekolah Terpadu & Penilaian Kinerja (AKFI)
 ### Yayasan Islam Al Kahfi Batam
 
-> *Terakhir diperbarui: 03 Desember 2026 (Sinkronisasi codebase hingga Pembaruan Import Excel PO dengan Modal Verifikasi, Galeri Foto Referensi PO Terpisah Per Unit `po_photo_gallery`, Hapus Pengajuan PO & Item RAPBS Khusus `operator_yayasan`, Pembatasan Kontrol RAPBS Per Peran, & Penggantian Kategori PO menjadi `Pengadaan Baru`)*
+> *Terakhir diperbarui: 04 Desember 2026 (Sinkronisasi codebase hingga Penyelarasan Format Resmi 28 Kolom Dapodik Siswa, Anti-Konversi Ilmiah `E+15`, Verifikasi Pra-Impor Berbasis NIS dengan Resolusi Konflik Per Kolom & No. KK Sama, Pemetaan Kelas Sistem Ketat, & Lembar Profil Siswa `/students/profile/:id` dengan Grafik Radar Performa Mapel Dinamis)*
 
 Aplikasi web enterprise yang dikembangkan khusus untuk **Yayasan Islam Al Kahfi Batam** menggunakan **PHP 8.x Native + MariaDB/MySQL**, dirancang responsif dengan orientasi **Sidebar**, dukungan **Progressive Web App (PWA)**, multi-role switcher, **Delegasi Izin Switch Akun**, filter **Tahun Ajaran & Semester (Opsi B: 1 TA = 2 Semester Juli–Juni)** global, penyimpanan multi-tier (**Hot & Cold Storage NAS**), serta berjalan secara **offline-ready** tanpa ketergantungan CDN eksternal.
 
@@ -270,6 +270,7 @@ akfioke/
 │   ├── migrate_po_enhancements.php         # Migrasi kategori PO (Perawatan/Peremajaan) & riwayat koreksi
 │   ├── migrate_po_gallery_and_category.php # Migrasi galeri foto PO per unit & kategori Pengadaan Baru
 │   ├── migrate_po_rapbs_smtp.php           # Migrasi SMTP Kepsek terpisah, PO<->RAPBS, Non-RAPBS, & mutasi RAPBS
+│   ├── migrate_students_dapodik_columns.php # Migrasi 13 kolom tambahan format resmi 28 kolom Dapodik siswa
 │   ├── migrate_user_switch_permissions.php # Migrasi tabel izin delegasi switch akun
 │   └── ...                                 # Skrip migrasi & utilitas pendukung lainnya
 ├── public/

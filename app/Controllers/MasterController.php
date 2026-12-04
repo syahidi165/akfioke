@@ -2622,7 +2622,124 @@ class MasterController extends Controller {
         ExportHelper::excel('Data_Siswa_Lulus_Pindah_' . date('Ymd'), $headers, $rows, 'DATA SISWA LULUS & PINDAH YAYASAN ISLAM AL KAHFI BATAM');
     }
 
+    private static bool $studentDapodikSchemaChecked = false;
+
+    /**
+     * Guard defensif idempoten untuk 13 kolom tambahan Dapodik pada tabel students.
+     */
+    private function ensureStudentDapodikSchema(): void {
+        if (self::$studentDapodikSchemaChecked) {
+            return;
+        }
+        self::$studentDapodikSchemaChecked = true;
+        try {
+            $cols = [
+                'birth_certificate_no' => "VARCHAR(100) NULL DEFAULT NULL AFTER `birthdate`",
+                'rt'                   => "VARCHAR(10) NULL DEFAULT NULL AFTER `address`",
+                'rw'                   => "VARCHAR(10) NULL DEFAULT NULL AFTER `rt`",
+                'dusun'                => "VARCHAR(100) NULL DEFAULT NULL AFTER `rw`",
+                'kelurahan'            => "VARCHAR(100) NULL DEFAULT NULL AFTER `dusun`",
+                'kecamatan'            => "VARCHAR(100) NULL DEFAULT NULL AFTER `kelurahan`",
+                'kode_pos'             => "VARCHAR(15) NULL DEFAULT NULL AFTER `kecamatan`",
+                'father_birth_year'    => "VARCHAR(10) NULL DEFAULT NULL AFTER `father_name`",
+                'father_education'     => "VARCHAR(60) NULL DEFAULT NULL AFTER `father_birth_year`",
+                'father_nik'           => "VARCHAR(30) NULL DEFAULT NULL AFTER `father_education`",
+                'mother_birth_year'    => "VARCHAR(10) NULL DEFAULT NULL AFTER `mother_name`",
+                'mother_education'     => "VARCHAR(60) NULL DEFAULT NULL AFTER `mother_birth_year`",
+                'mother_nik'           => "VARCHAR(30) NULL DEFAULT NULL AFTER `mother_education`",
+            ];
+            foreach ($cols as $col => $def) {
+                $exists = Database::fetch(
+                    "SELECT COUNT(*) as c FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = ?",
+                    [$col]
+                );
+                if ((int)($exists['c'] ?? 0) === 0) {
+                    Database::execute("ALTER TABLE `students` ADD COLUMN `{$col}` {$def}");
+                }
+            }
+        } catch (\Throwable $e) {
+            // Abaikan bila tanpa privilege DDL di runtime
+        }
+    }
+
+    /**
+     * Normalisasi pembacaan angka panjang dari Excel (NIK, No KK, NISN, NIPD, HP)
+     * agar tidak menjadi notasi ilmiah (2,17101E+15) dan mendeteksi nilai yang sudah korup.
+     */
+    private function normalizeExcelIdNumber($rawVal, string $type = 'generic'): array {
+        if ($rawVal === null) {
+            return ['value' => '', 'corrupted' => false, 'warning' => ''];
+        }
+
+        if (is_int($rawVal) || is_float($rawVal)) {
+            $str = sprintf('%.0f', $rawVal);
+        } else {
+            $str = trim((string)$rawVal);
+        }
+
+        if ($str === '' || $str === '-' || strtoupper($str) === 'NULL') {
+            return ['value' => '', 'corrupted' => false, 'warning' => ''];
+        }
+
+        // Deteksi string notasi ilmiah rusak seperti "2,17101E+15" atau "2.17101E+15"
+        if (preg_match('/^\d+[.,]\d+e[+-]?\d+$/i', $str)) {
+            return [
+                'value'     => $str,
+                'corrupted' => true,
+                'warning'   => "Format ilmiah rusak ({$str}) — digit asli terpotong oleh Excel, harap perbaiki."
+            ];
+        }
+
+        // Bersihkan trailing .0 bila angka bulat
+        if (preg_match('/^(\d+)\.0+$/', $str, $m)) {
+            $str = $m[1];
+        }
+
+        // Hapus spasi/tanda petik tunggal di awal
+        $str = ltrim($str, "'");
+        $str = trim($str);
+
+        if ($type === 'phone') {
+            $digits = preg_replace('/[^0-9]/', '', $str);
+            if ($digits !== '' && str_starts_with($digits, '8') && strlen($digits) >= 9 && strlen($digits) <= 13) {
+                $digits = '0' . $digits;
+            }
+            return ['value' => $digits !== '' ? $digits : $str, 'corrupted' => false, 'warning' => ''];
+        }
+
+        if (in_array($type, ['nik', 'no_kk'], true)) {
+            $digits = preg_replace('/\s+/', '', $str);
+            if ($digits !== '' && (!ctype_digit($digits) || strlen($digits) !== 16)) {
+                return [
+                    'value'     => $digits,
+                    'corrupted' => true,
+                    'warning'   => strtoupper($type) . " harus 16 digit (saat ini: " . strlen($digits) . " karakter)."
+                ];
+            }
+            if ($digits !== '' && preg_match('/0{5,}$/', $digits) && strlen($digits) === 16) {
+                return [
+                    'value'     => $digits,
+                    'corrupted' => true,
+                    'warning'   => strtoupper($type) . " berakhiran 00000+ (indikasi bekas konversi ilmiah Excel)."
+                ];
+            }
+            return ['value' => $digits, 'corrupted' => false, 'warning' => ''];
+        }
+
+        if ($type === 'nisn') {
+            $digits = preg_replace('/\s+/', '', $str);
+            if ($digits !== '' && ctype_digit($digits) && strlen($digits) === 9) {
+                $digits = '0' . $digits;
+            }
+            return ['value' => $digits, 'corrupted' => false, 'warning' => ''];
+        }
+
+        return ['value' => $str, 'corrupted' => false, 'warning' => ''];
+    }
+
     public function saveStudent(): void {
+        $this->ensureStudentDapodikSchema();
         $this->requireRole('operator_sekolah');
         $id = (int)($_POST['id'] ?? 0);
         $nis = trim($_POST['nis'] ?? '');
@@ -2633,9 +2750,22 @@ class MasterController extends Controller {
         $gender = $_POST['gender'] ?? 'L';
         $birthplace = trim($_POST['birthplace'] ?? '');
         $birthdate = !empty($_POST['birthdate']) ? $_POST['birthdate'] : null;
+        $birthCertNo = trim($_POST['birth_certificate_no'] ?? '');
         $address = trim($_POST['address'] ?? '');
+        $rt = trim($_POST['rt'] ?? '');
+        $rw = trim($_POST['rw'] ?? '');
+        $dusun = trim($_POST['dusun'] ?? '');
+        $kelurahan = trim($_POST['kelurahan'] ?? '');
+        $kecamatan = trim($_POST['kecamatan'] ?? '');
+        $kodePos = trim($_POST['kode_pos'] ?? '');
         $fatherName = trim($_POST['father_name'] ?? '');
+        $fatherBirthYear = trim($_POST['father_birth_year'] ?? '');
+        $fatherEducation = trim($_POST['father_education'] ?? '');
+        $fatherNik = trim($_POST['father_nik'] ?? '');
         $motherName = trim($_POST['mother_name'] ?? '');
+        $motherBirthYear = trim($_POST['mother_birth_year'] ?? '');
+        $motherEducation = trim($_POST['mother_education'] ?? '');
+        $motherNik = trim($_POST['mother_nik'] ?? '');
         $parentPhone = trim($_POST['parent_phone'] ?? '');
         $parentEmail = trim($_POST['parent_email'] ?? '');
         $classId = (int)($_POST['class_id'] ?? 0);
@@ -2646,39 +2776,63 @@ class MasterController extends Controller {
         $unitId = Auth::unitId();
         $taId = Auth::academicYearId();
 
-        // Cek akun orang tua berbasis No. KK
-        // Jika orang tua sudah punya akun karena anak lain, hubungkan otomatis!
-        $parentUser = Database::fetch("SELECT id FROM users WHERE username = ?", [$noKk]);
-        if (!$parentUser) {
-            // Buat akun orang tua baru dengan username No. KK dan default password 'password123'
-            $pwdHash = password_hash('password123', PASSWORD_DEFAULT);
-            Database::execute(
-                "INSERT INTO users (username, password_hash, email, full_name, phone, is_active, force_change_password) VALUES (?, ?, ?, ?, ?, 1, 1)",
-                [$noKk, $pwdHash, $parentEmail, $fatherName ?: "Orang Tua {$nama}", $parentPhone]
-            );
-            $parentUserId = (int)Database::lastInsertId();
-            Database::execute("INSERT INTO user_roles (user_id, role_id, is_primary) SELECT ?, id, 1 FROM roles WHERE name = 'orang_tua'", [$parentUserId]);
-        } else {
-            $parentUserId = (int)$parentUser['id'];
+        $parentUserId = null;
+        if ($noKk !== '') {
+            $parentUser = Database::fetch("SELECT id FROM users WHERE username = ?", [$noKk]);
+            if (!$parentUser) {
+                $pwdHash = password_hash('password123', PASSWORD_DEFAULT);
+                Database::execute(
+                    "INSERT INTO users (username, password_hash, email, full_name, phone, is_active, force_change_password) VALUES (?, ?, ?, ?, ?, 1, 1)",
+                    [$noKk, $pwdHash, $parentEmail, $fatherName ?: "Orang Tua {$nama}", $parentPhone]
+                );
+                $parentUserId = (int)Database::lastInsertId();
+                Database::execute("INSERT INTO user_roles (user_id, role_id, is_primary) SELECT ?, id, 1 FROM roles WHERE name = 'orang_tua'", [$parentUserId]);
+            } else {
+                $parentUserId = (int)$parentUser['id'];
+            }
         }
 
         if ($id > 0) {
             $old = $this->assertUnitOwnership('students', $id);
             Database::execute(
-                "UPDATE students SET nis = ?, nisn = ?, nik = ?, no_kk = ?, nama = ?, gender = ?, birthplace = ?, birthdate = ?, address = ?, father_name = ?, mother_name = ?, parent_phone = ?, parent_email = ?, parent_user_id = ?, status = ?, updated_at = NOW() WHERE id = ?",
-                [$nis, $nisn, $nik, $noKk, $nama, $gender, $birthplace, $birthdate, $address, $fatherName, $motherName, $parentPhone, $parentEmail, $parentUserId, $status, $id]
+                "UPDATE students
+                 SET nis = ?, nisn = ?, nik = ?, no_kk = ?, nama = ?, gender = ?, birthplace = ?, birthdate = ?, birth_certificate_no = ?,
+                     address = ?, rt = ?, rw = ?, dusun = ?, kelurahan = ?, kecamatan = ?, kode_pos = ?,
+                     father_name = ?, father_birth_year = ?, father_education = ?, father_nik = ?,
+                     mother_name = ?, mother_birth_year = ?, mother_education = ?, mother_nik = ?,
+                     parent_phone = ?, parent_email = ?, parent_user_id = ?, status = ?, updated_at = NOW()
+                 WHERE id = ?",
+                [
+                    $nis, $nisn, $nik, $noKk, $nama, $gender, $birthplace, $birthdate, $birthCertNo ?: null,
+                    $address, $rt ?: null, $rw ?: null, $dusun ?: null, $kelurahan ?: null, $kecamatan ?: null, $kodePos ?: null,
+                    $fatherName, $fatherBirthYear ?: null, $fatherEducation ?: null, $fatherNik ?: null,
+                    $motherName, $motherBirthYear ?: null, $motherEducation ?: null, $motherNik ?: null,
+                    $parentPhone, $parentEmail, $parentUserId, $status, $id
+                ]
             );
             $studentId = $id;
             AuditLog::log('UPDATE_STUDENT', 'students', $id, $old, $_POST);
             $this->setFlash('success', 'Data siswa berhasil diperbarui.');
         } else {
             Database::execute(
-                "INSERT INTO students (nis, nisn, nik, no_kk, nama, gender, birthplace, birthdate, address, father_name, mother_name, parent_phone, parent_email, parent_user_id, unit_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [$nis, $nisn, $nik, $noKk, $nama, $gender, $birthplace, $birthdate, $address, $fatherName, $motherName, $parentPhone, $parentEmail, $parentUserId, $unitId, $status]
+                "INSERT INTO students (
+                    nis, nisn, nik, no_kk, nama, gender, birthplace, birthdate, birth_certificate_no,
+                    address, rt, rw, dusun, kelurahan, kecamatan, kode_pos,
+                    father_name, father_birth_year, father_education, father_nik,
+                    mother_name, mother_birth_year, mother_education, mother_nik,
+                    parent_phone, parent_email, parent_user_id, unit_id, status
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    $nis, $nisn, $nik, $noKk, $nama, $gender, $birthplace, $birthdate, $birthCertNo ?: null,
+                    $address, $rt ?: null, $rw ?: null, $dusun ?: null, $kelurahan ?: null, $kecamatan ?: null, $kodePos ?: null,
+                    $fatherName, $fatherBirthYear ?: null, $fatherEducation ?: null, $fatherNik ?: null,
+                    $motherName, $motherBirthYear ?: null, $motherEducation ?: null, $motherNik ?: null,
+                    $parentPhone, $parentEmail, $parentUserId, $unitId, $status
+                ]
             );
             $studentId = (int)Database::lastInsertId();
             AuditLog::log('CREATE_STUDENT', 'students', $studentId, null, $_POST);
-            $this->setFlash('success', 'Siswa baru berhasil ditambahkan dan diintegrasikan ke akun Orang Tua (No. KK: ' . $noKk . ').');
+            $this->setFlash('success', 'Siswa baru berhasil ditambahkan' . ($noKk !== '' ? ' dan diintegrasikan ke akun Orang Tua (No. KK: ' . $noKk . ').' : '.'));
         }
 
         // Jika status bukan Aktif, keluarkan siswa dari kelas/rombel
@@ -2758,17 +2912,138 @@ class MasterController extends Controller {
         ExportHelper::pdf($html, 'Kartu_Akun_Ortu_' . $std['nis'], 'A4', 'portrait', true);
     }
 
+    /**
+     * Bangun header 28 kolom resmi format Dapodik (baris 1-4 kop, baris 5-6 header bertingkat)
+     * dan tulis baris data dengan paksa format Teks (TYPE_STRING) pada semua angka identitas/HP.
+     */
+    private function populateDapodikStudentSheet(
+        \PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet,
+        string $unitName,
+        string $unitAddress,
+        array $rows
+    ): void {
+        $sheet->setCellValue('A1', 'Daftar Peserta Didik');
+        $sheet->setCellValue('A2', strtoupper($unitName));
+        $sheet->setCellValue('A3', $unitAddress ?: 'Kecamatan Kec. Batam Kota, Kabupaten Kota Batam, Provinsi Prov. Kepulauan Riau');
+        $sheet->setCellValue('A4', 'Tanggal Unduh: ' . date('Y-m-d H:i:s'));
+        $sheet->setCellValue('C4', 'Pengunduh: ' . (Auth::user()['full_name'] ?? 'Operator Sekolah'));
+        $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(13);
+        $sheet->getStyle('A2')->getFont()->setBold(true)->setSize(11);
+
+        // Baris 5 & 6: Header bertingkat identik Dapodik (A..AB)
+        $singleHeaders = [
+            'A' => 'No',
+            'B' => 'Nama',
+            'C' => 'NIPD',
+            'D' => 'JK',
+            'E' => 'NISN',
+            'F' => 'Tempat Lahir',
+            'G' => 'Tanggal Lahir',
+            'H' => 'NIK',
+            'I' => 'Alamat',
+            'J' => 'RT',
+            'K' => 'RW',
+            'L' => 'Dusun',
+            'M' => 'Kelurahan',
+            'N' => 'Kecamatan',
+            'O' => 'Kode Pos',
+            'P' => 'HP',
+            'Q' => 'E-Mail',
+            'Z' => 'Rombel Saat Ini',
+            'AA' => 'No Registrasi Akta Lahir',
+            'AB' => 'No KK',
+        ];
+        foreach ($singleHeaders as $col => $label) {
+            $sheet->setCellValue("{$col}5", $label);
+            $sheet->mergeCells("{$col}5:{$col}6");
+        }
+
+        $sheet->setCellValue('R5', 'Data Ayah');
+        $sheet->mergeCells('R5:U5');
+        $sheet->setCellValue('R6', 'Nama');
+        $sheet->setCellValue('S6', 'Tahun Lahir');
+        $sheet->setCellValue('T6', 'Jenjang Pendidikan');
+        $sheet->setCellValue('U6', 'NIK');
+
+        $sheet->setCellValue('V5', 'Data Ibu');
+        $sheet->mergeCells('V5:Y5');
+        $sheet->setCellValue('V6', 'Nama');
+        $sheet->setCellValue('W6', 'Tahun Lahir');
+        $sheet->setCellValue('X6', 'Jenjang Pendidikan');
+        $sheet->setCellValue('Y6', 'NIK');
+
+        $sheet->getStyle('A5:AB6')->applyFromArray([
+            'font'      => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill'      => ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['rgb' => '047857']],
+            'alignment' => [
+                'horizontal' => \PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER,
+                'vertical'   => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER,
+                'wrapText'   => true,
+            ],
+            'borders'   => ['allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN]],
+        ]);
+        $sheet->getRowDimension(5)->setRowHeight(22);
+        $sheet->getRowDimension(6)->setRowHeight(22);
+
+        $strType = \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING;
+        $textCols = ['C', 'E', 'H', 'J', 'K', 'O', 'P', 'S', 'U', 'W', 'Y', 'AA', 'AB'];
+        $rowNum = 7;
+        foreach ($rows as $idx => $r) {
+            $sheet->setCellValue("A{$rowNum}", $idx + 1);
+            $sheet->setCellValueExplicit("B{$rowNum}", (string)($r['nama'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("C{$rowNum}", (string)($r['nis'] ?? ''), $strType);
+            $sheet->setCellValue("D{$rowNum}", (string)($r['gender'] ?? 'L'));
+            $sheet->setCellValueExplicit("E{$rowNum}", (string)($r['nisn'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("F{$rowNum}", (string)($r['birthplace'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("G{$rowNum}", (string)($r['birthdate'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("H{$rowNum}", (string)($r['nik'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("I{$rowNum}", (string)($r['address'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("J{$rowNum}", (string)($r['rt'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("K{$rowNum}", (string)($r['rw'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("L{$rowNum}", (string)($r['dusun'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("M{$rowNum}", (string)($r['kelurahan'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("N{$rowNum}", (string)($r['kecamatan'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("O{$rowNum}", (string)($r['kode_pos'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("P{$rowNum}", (string)($r['parent_phone'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("Q{$rowNum}", (string)($r['parent_email'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("R{$rowNum}", (string)($r['father_name'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("S{$rowNum}", (string)($r['father_birth_year'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("T{$rowNum}", (string)($r['father_education'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("U{$rowNum}", (string)($r['father_nik'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("V{$rowNum}", (string)($r['mother_name'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("W{$rowNum}", (string)($r['mother_birth_year'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("X{$rowNum}", (string)($r['mother_education'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("Y{$rowNum}", (string)($r['mother_nik'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("Z{$rowNum}", (string)($r['class_name'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("AA{$rowNum}", (string)($r['birth_certificate_no'] ?? ''), $strType);
+            $sheet->setCellValueExplicit("AB{$rowNum}", (string)($r['no_kk'] ?? ''), $strType);
+            $rowNum++;
+        }
+
+        $maxFormatRow = max($rowNum, 200);
+        foreach ($textCols as $tc) {
+            $sheet->getStyle("{$tc}7:{$tc}{$maxFormatRow}")
+                ->getNumberFormat()
+                ->setFormatCode(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT);
+        }
+
+        $allCols = array_merge(range('A', 'Z'), ['AA', 'AB']);
+        foreach ($allCols as $col) {
+            $sheet->getColumnDimension($col)->setAutoSize(true);
+        }
+    }
+
     public function exportStudents(): void {
+        $this->ensureStudentDapodikSchema();
         $this->requireRole(['operator_sekolah', 'operator_yayasan']);
         $unitId = Auth::hasRole('operator_sekolah') ? Auth::unitId() : (int)($_GET['unit_id'] ?? Auth::unitId());
         $taId = Auth::academicYearId();
 
-        $unit = Database::fetch("SELECT code, name FROM units WHERE id = ?", [$unitId]);
+        $unit = Database::fetch("SELECT code, name, address FROM units WHERE id = ?", [$unitId]);
         $uCode = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($unit['code'] ?? 'UNIT'));
 
         $rows = Database::fetchAll(
-            "SELECT s.nama, s.nis, s.nisn, s.nik, s.gender, s.birthplace, s.birthdate,
-                    s.no_kk, s.father_name, s.parent_phone, s.parent_email,
+            "SELECT s.*,
                     COALESCE(
                         (SELECT c2.name FROM class_students cs2 JOIN classes c2 ON cs2.class_id = c2.id
                          WHERE cs2.student_id = s.id AND cs2.status = 'Aktif' AND c2.academic_year_id = ?
@@ -2783,60 +3058,11 @@ class MasterController extends Controller {
 
         $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
         $sheet = $spreadsheet->getActiveSheet();
-        $sheet->setTitle('Data Siswa');
+        $sheet->setTitle('Daftar Peserta Didik');
 
-        // Samakan persis dengan urutan kolom & header templateStudents() agar bisa diedit massal lalu diimpor ulang
-        $headers = [
-            'A1' => 'No',
-            'B1' => 'Nama Lengkap Siswa *',
-            'C1' => 'NIS (Wajib/Unik) *',
-            'D1' => 'NISN (Opsional)',
-            'E1' => 'NIK Siswa (Opsional)',
-            'F1' => 'Jenis Kelamin (L/P) *',
-            'G1' => 'Tempat Lahir',
-            'H1' => 'Tanggal Lahir (YYYY-MM-DD)',
-            'I1' => 'Nomor Kartu Keluarga (No. KK - Username Ortu) *',
-            'J1' => 'Nama Ayah / Wali *',
-            'K1' => 'No. WhatsApp Orang Tua',
-            'L1' => 'Email Orang Tua / Wali',
-            'M1' => 'Kelas Penempatan (Pilih Dropdown)'
-        ];
-        foreach ($headers as $cell => $text) {
-            $sheet->setCellValue($cell, $text);
-        }
+        $this->populateDapodikStudentSheet($sheet, (string)($unit['name'] ?? 'Unit Sekolah'), (string)($unit['address'] ?? ''), $rows);
 
-        $sheet->getStyle('A1:M1')->applyFromArray([
-            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-            'fill' => ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['rgb' => '047857']],
-            'alignment' => ['horizontal' => \PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER, 'vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER],
-            'borders' => ['allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN]]
-        ]);
-        $sheet->getRowDimension(1)->setRowHeight(28);
-
-        $strType = \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING;
-        $rowNum = 2;
-        foreach ($rows as $idx => $r) {
-            $sheet->setCellValue("A{$rowNum}", $idx + 1);
-            $sheet->setCellValueExplicit("B{$rowNum}", (string)($r['nama'] ?? ''), $strType);
-            $sheet->setCellValueExplicit("C{$rowNum}", (string)($r['nis'] ?? ''), $strType);
-            $sheet->setCellValueExplicit("D{$rowNum}", (string)($r['nisn'] ?? ''), $strType);
-            $sheet->setCellValueExplicit("E{$rowNum}", (string)($r['nik'] ?? ''), $strType);
-            $sheet->setCellValue("F{$rowNum}", (string)($r['gender'] ?? 'L'));
-            $sheet->setCellValueExplicit("G{$rowNum}", (string)($r['birthplace'] ?? ''), $strType);
-            $sheet->setCellValueExplicit("H{$rowNum}", (string)($r['birthdate'] ?? ''), $strType);
-            $sheet->setCellValueExplicit("I{$rowNum}", (string)($r['no_kk'] ?? ''), $strType);
-            $sheet->setCellValueExplicit("J{$rowNum}", (string)($r['father_name'] ?? ''), $strType);
-            $sheet->setCellValueExplicit("K{$rowNum}", (string)($r['parent_phone'] ?? ''), $strType);
-            $sheet->setCellValueExplicit("L{$rowNum}", (string)($r['parent_email'] ?? ''), $strType);
-            $sheet->setCellValueExplicit("M{$rowNum}", (string)($r['class_name'] ?? ''), $strType);
-            $rowNum++;
-        }
-
-        foreach (range('A', 'M') as $col) {
-            $sheet->getColumnDimension($col)->setAutoSize(true);
-        }
-
-        $filename = 'Data_Siswa_' . $uCode . '_' . date('Ymd') . '.xlsx';
+        $filename = 'Daftar_Peserta_Didik_' . $uCode . '_' . date('Ymd') . '.xlsx';
         if (ob_get_length()) {
             @ob_end_clean();
         }
@@ -2850,53 +3076,55 @@ class MasterController extends Controller {
     }
 
     public function templateStudents(): void {
+        $this->ensureStudentDapodikSchema();
         $this->requireRole(['operator_sekolah', 'operator_yayasan']);
         $isYayasan = Auth::hasRole('operator_yayasan');
         $unitId = $isYayasan ? (int)($_GET['unit_id'] ?? Auth::unitId()) : Auth::unitId();
         $taId = Auth::academicYearId();
 
-        $unit = Database::fetch("SELECT code, name FROM units WHERE id = ?", [$unitId]);
+        $unit = Database::fetch("SELECT code, name, address FROM units WHERE id = ?", [$unitId]);
         $uCode = $unit['code'] ?? 'SCH';
 
-        // Dynamic classes available at this moment in this unit and active academic year
         $classes = Database::fetchAll("SELECT id, name FROM classes WHERE unit_id = ? AND academic_year_id = ? ORDER BY name ASC", [$unitId, $taId]);
+        $classCount = count($classes);
+        $sampleClass = $classCount > 0 ? $classes[0]['name'] : '';
+
+        $sampleRows = [[
+            'nama'                 => 'Muhammad Fatih',
+            'nis'                  => $uCode . '-' . date('Y') . '001',
+            'gender'               => 'L',
+            'nisn'                 => '0123456789',
+            'birthplace'           => 'Batam',
+            'birthdate'            => '2014-05-15',
+            'nik'                  => '2171010101140001',
+            'address'              => 'Perum Beverly Green Blok A5 No 1',
+            'rt'                   => '2',
+            'rw'                   => '6',
+            'dusun'                => 'Belian',
+            'kelurahan'            => 'Belian',
+            'kecamatan'            => 'Kec. Batam Kota',
+            'kode_pos'             => '29464',
+            'parent_phone'         => '081234567890',
+            'parent_email'         => 'fauzi.ortu@gmail.com',
+            'father_name'          => 'Fauzi Rahmat',
+            'father_birth_year'    => '1984',
+            'father_education'     => 'S1',
+            'father_nik'           => '2171010101840001',
+            'mother_name'          => 'Siti Aminah',
+            'mother_birth_year'    => '1987',
+            'mother_education'     => 'S1',
+            'mother_nik'           => '2171010101870002',
+            'class_name'           => $sampleClass,
+            'birth_certificate_no' => '2171-LU-15052014-0001',
+            'no_kk'                => '2171010101100001',
+        ]];
 
         $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
         $sheet = $spreadsheet->getActiveSheet();
-        $sheet->setTitle('Template Siswa');
+        $sheet->setTitle('Daftar Peserta Didik');
 
-        // Headers
-        $headers = [
-            'A1' => 'No',
-            'B1' => 'Nama Lengkap Siswa *',
-            'C1' => 'NIS (Wajib/Unik) *',
-            'D1' => 'NISN (Opsional)',
-            'E1' => 'NIK Siswa (Opsional)',
-            'F1' => 'Jenis Kelamin (L/P) *',
-            'G1' => 'Tempat Lahir',
-            'H1' => 'Tanggal Lahir (YYYY-MM-DD)',
-            'I1' => 'Nomor Kartu Keluarga (No. KK - Username Ortu) *',
-            'J1' => 'Nama Ayah / Wali *',
-            'K1' => 'No. WhatsApp Orang Tua',
-            'L1' => 'Email Orang Tua / Wali',
-            'M1' => 'Kelas Penempatan (Pilih Dropdown)'
-        ];
+        $this->populateDapodikStudentSheet($sheet, (string)($unit['name'] ?? 'Unit Sekolah'), (string)($unit['address'] ?? ''), $sampleRows);
 
-        foreach ($headers as $cell => $text) {
-            $sheet->setCellValue($cell, $text);
-        }
-
-        // Style Headers
-        $sheet->getStyle('A1:M1')->applyFromArray([
-            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-            'fill' => ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['rgb' => '047857']], // Dark Emerald Green
-            'alignment' => ['horizontal' => \PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER, 'vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER],
-            'borders' => ['allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN]]
-        ]);
-        $sheet->getRowDimension(1)->setRowHeight(28);
-
-        // Populate hidden worksheet for dynamic classes
-        $classCount = count($classes);
         if ($classCount > 0) {
             $refSheet = $spreadsheet->createSheet();
             $refSheet->setTitle('_RefClasses');
@@ -2905,57 +3133,35 @@ class MasterController extends Controller {
                 $refSheet->setCellValue("A{$rowNum}", $c['name']);
             }
             $refSheet->setSheetState(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet::SHEETSTATE_HIDDEN);
-        }
 
-        // Sample row
-        $sampleClass = $classCount > 0 ? $classes[0]['name'] : '';
-        $sheet->setCellValue('A2', 1);
-        $sheet->setCellValue('B2', 'Muhammad Fatih');
-        $sheet->setCellValue('C2', $uCode . '-' . date('Y') . '001');
-        $sheet->setCellValue('D2', '0123456789');
-        $sheet->setCellValue('E2', '2171010101010001');
-        $sheet->setCellValue('F2', 'L');
-        $sheet->setCellValue('G2', 'Batam');
-        $sheet->setCellValue('H2', '2018-05-15');
-        $sheet->setCellValue('I2', '2171010101010000');
-        $sheet->setCellValue('J2', 'Fauzi Rahmat');
-        $sheet->setCellValue('K2', '081234567890');
-        $sheet->setCellValue('L2', 'fauzi.ortu@gmail.com');
-        $sheet->setCellValue('M2', $sampleClass);
-
-        // Validation: Gender (Column F)
-        $valGender = $sheet->getDataValidation('F2:F500');
-        $valGender->setType(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST);
-        $valGender->setErrorStyle(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::STYLE_STOP);
-        $valGender->setAllowBlank(false);
-        $valGender->setShowDropDown(true);
-        $valGender->setShowErrorMessage(true);
-        $valGender->setErrorTitle('Jenis Kelamin Tidak Valid');
-        $valGender->setError('Pilih L (Laki-laki) atau P (Perempuan).');
-        $valGender->setFormula1('"L,P"');
-
-        // Validation: Classes (Column M)
-        if ($classCount > 0) {
-            $valClass = $sheet->getDataValidation('M2:M500');
+            $valClass = $sheet->getDataValidation('Z7:Z500');
             $valClass->setType(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST);
             $valClass->setErrorStyle(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::STYLE_STOP);
             $valClass->setAllowBlank(true);
             $valClass->setShowDropDown(true);
             $valClass->setShowErrorMessage(true);
-            $valClass->setErrorTitle('Kelas Tidak Valid');
-            $valClass->setError('Pilih kelas dari daftar dropdown kelas aktif di unit sekolah ini.');
+            $valClass->setErrorTitle('Rombel / Kelas Tidak Valid');
+            $valClass->setError('Pilih rombel dari daftar kelas resmi unit ini.');
             $valClass->setFormula1("_RefClasses!\$A\$1:\$A\${$classCount}");
         }
 
-        // Auto width
-        foreach (range('A', 'M') as $col) {
-            $sheet->getColumnDimension($col)->setAutoSize(true);
-        }
+        $valGender = $sheet->getDataValidation('D7:D500');
+        $valGender->setType(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::TYPE_LIST);
+        $valGender->setErrorStyle(\PhpOffice\PhpSpreadsheet\Cell\DataValidation::STYLE_STOP);
+        $valGender->setAllowBlank(false);
+        $valGender->setShowDropDown(true);
+        $valGender->setShowErrorMessage(true);
+        $valGender->setErrorTitle('JK Tidak Valid');
+        $valGender->setError('Pilih L atau P.');
+        $valGender->setFormula1('"L,P"');
 
         $spreadsheet->setActiveSheetIndex(0);
 
+        if (ob_get_length()) {
+            @ob_end_clean();
+        }
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        header('Content-Disposition: attachment; filename="Template_Import_Siswa_' . $uCode . '.xlsx"');
+        header('Content-Disposition: attachment; filename="Template_Dapodik_Siswa_' . $uCode . '.xlsx"');
         header('Cache-Control: max-age=0');
         $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
         $writer->save('php://output');
@@ -3159,14 +3365,15 @@ class MasterController extends Controller {
         $this->redirect(Auth::baseUrl() . '/students');
     }
 
-    // --- VERIFIKASI PRA-IMPOR SISWA (KARTU VERIFIKASI PREVIEW) ---
+    // --- VERIFIKASI PRA-IMPOR SISWA (FORMAT 28 KOLOM DAPODIK, ANCHOR NIS, KONFLIK KK & ROMBEL KETAT) ---
     public function verifyImportStudents(): void {
+        $this->ensureStudentDapodikSchema();
         $this->requireRole(['operator_sekolah', 'operator_yayasan']);
         $isYayasan = Auth::hasRole('operator_yayasan');
         $unitId = $isYayasan ? (int)($_POST['unit_id'] ?? Auth::unitId()) : Auth::unitId();
         $taId = Auth::academicYearId();
 
-        $isAjax = (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest') 
+        $isAjax = (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest')
             || (isset($_SERVER['HTTP_ACCEPT']) && strpos($_SERVER['HTTP_ACCEPT'], 'application/json') !== false);
 
         if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
@@ -3183,8 +3390,8 @@ class MasterController extends Controller {
 
         $tmpFile = $_FILES['file']['tmp_name'];
         $ext = strtolower(pathinfo($_FILES['file']['name'], PATHINFO_EXTENSION));
-        if (!in_array($ext, ['xlsx', 'xls'], true)) {
-            $msg = 'Hanya berkas Excel dengan ekstensi .xlsx atau .xls yang diperbolehkan.';
+        if (!in_array($ext, ['xlsx', 'xls', 'csv'], true)) {
+            $msg = 'Hanya berkas Excel (.xlsx, .xls, atau .csv) yang diperbolehkan.';
             if ($isAjax) {
                 header('Content-Type: application/json; charset=utf-8');
                 echo json_encode(['success' => false, 'message' => $msg]);
@@ -3195,11 +3402,19 @@ class MasterController extends Controller {
             return;
         }
 
-        // Classes map with normalization
-        $classesRaw = Database::fetchAll("SELECT id, name FROM classes WHERE unit_id = ? AND academic_year_id = ?", [$unitId, $taId]);
+        // Kelas resmi yang sudah dibuat di sistem (tidak pernah membuat kelas baru dari Excel)
+        $classesRaw = Database::fetchAll(
+            "SELECT id, name FROM classes WHERE unit_id = ? AND academic_year_id = ? ORDER BY name ASC",
+            [$unitId, $taId]
+        );
+        if (empty($classesRaw)) {
+            $classesRaw = Database::fetchAll("SELECT id, name FROM classes WHERE unit_id = ? ORDER BY name ASC", [$unitId]);
+        }
+
+        $classList = [];
         $classMap = [];
         $normalizedClassMap = [];
-        $normalize = function($str) {
+        $normalizeClass = static function ($str): string {
             $str = strtolower(trim((string)$str));
             $str = preg_replace('/^(kelas|kls)\s+/i', '', $str);
             $str = preg_replace('/\s+/', ' ', $str);
@@ -3207,73 +3422,38 @@ class MasterController extends Controller {
         };
 
         foreach ($classesRaw as $c) {
-            $rawKey = strtolower(trim($c['name']));
-            $classMap[$rawKey] = [
-                'id' => (int)$c['id'],
-                'name' => $c['name']
-            ];
-            $normKey = $normalize($c['name']);
-            $normalizedClassMap[$normKey] = [
-                'id' => (int)$c['id'],
-                'name' => $c['name']
-            ];
+            $cItem = ['id' => (int)$c['id'], 'name' => $c['name']];
+            $classList[] = $cItem;
+            $classMap[strtolower(trim($c['name']))] = $cItem;
+            $normalizedClassMap[$normalizeClass($c['name'])] = $cItem;
         }
 
-        // Peta siswa aktif di unit saat ini untuk deteksi data lama & perbaikan massal (NIS/NISN/NIK/Nama)
+        // Peta siswa aktif di unit (Anchor utama: NIS)
         $unitStudentsRaw = Database::fetchAll(
-            "SELECT s.id, s.parent_user_id, s.nis, s.nisn, s.nik, s.no_kk, s.nama, s.gender,
-                    s.birthplace, s.birthdate, s.father_name, s.parent_phone, s.parent_email,
+            "SELECT s.*,
                     (SELECT cs2.class_id FROM class_students cs2 WHERE cs2.student_id = s.id AND cs2.academic_year_id = ? AND cs2.status = 'Aktif' ORDER BY cs2.id DESC LIMIT 1) as class_id,
                     (SELECT c2.name FROM class_students cs2 JOIN classes c2 ON cs2.class_id = c2.id WHERE cs2.student_id = s.id AND cs2.academic_year_id = ? AND cs2.status = 'Aktif' ORDER BY cs2.id DESC LIMIT 1) as class_name
              FROM students s
-             WHERE s.unit_id = ? AND s.status = 'Aktif'",
+             WHERE s.unit_id = ?",
             [$taId, $taId, $unitId]
         );
 
         $unitByNis = [];
-        $unitByNisTrim = [];
-        $unitByNisn = [];
-        $unitByNik = [];
-        $unitByName = [];
+        $dbKkParents = [];
         foreach ($unitStudentsRaw as $st) {
             $uNis = strtolower(trim((string)($st['nis'] ?? '')));
             if ($uNis !== '') {
                 $unitByNis[$uNis] = $st;
-                $uNisTrim = ltrim($uNis, '0');
-                if ($uNisTrim !== '') {
-                    $unitByNisTrim[$uNisTrim] = $st;
-                }
             }
-            $uNisn = strtolower(trim((string)($st['nisn'] ?? '')));
-            if ($uNisn !== '') {
-                $unitByNisn[$uNisn] = $st;
-            }
-            $uNik = strtolower(trim((string)($st['nik'] ?? '')));
-            if ($uNik !== '') {
-                $unitByNik[$uNik] = $st;
-            }
-            $uName = strtolower(preg_replace('/\s+/', ' ', trim((string)($st['nama'] ?? ''))));
-            if ($uName !== '') {
-                $unitByName[$uName] = $st;
-            }
-        }
-
-        // Peta unik global lintas unit untuk memastikan update/insert tidak bentrok dengan siswa lain
-        $globalStudentsRaw = Database::fetchAll("SELECT id, nama, nis, nisn, nik FROM students");
-        $globalNisMap = [];
-        $globalNisnMap = [];
-        $globalNikMap = [];
-        foreach ($globalStudentsRaw as $gs) {
-            $gId = (int)$gs['id'];
-            $gNama = (string)$gs['nama'];
-            if (!empty($gs['nis'])) {
-                $globalNisMap[strtolower(trim((string)$gs['nis']))] = ['id' => $gId, 'nama' => $gNama];
-            }
-            if (!empty($gs['nisn'])) {
-                $globalNisnMap[strtolower(trim((string)$gs['nisn']))] = ['id' => $gId, 'nama' => $gNama];
-            }
-            if (!empty($gs['nik'])) {
-                $globalNikMap[strtolower(trim((string)$gs['nik']))] = ['id' => $gId, 'nama' => $gNama];
+            $uKk = trim((string)($st['no_kk'] ?? ''));
+            if ($uKk !== '' && !str_starts_with($uKk, 'KK-')) {
+                $dbKkParents[$uKk][] = [
+                    'student_id'  => (int)$st['id'],
+                    'nis'         => (string)$st['nis'],
+                    'nama'        => (string)$st['nama'],
+                    'father_name' => trim((string)($st['father_name'] ?? '')),
+                    'mother_name' => trim((string)($st['mother_name'] ?? '')),
+                ];
             }
         }
 
@@ -3296,635 +3476,497 @@ class MasterController extends Controller {
             return;
         }
 
-        $readCellStr = function(string $coord) use ($sheet): string {
-            $val = $sheet->getCell($coord)->getValue();
-            if ($val === null) return '';
-            if (is_float($val) && floor($val) == $val) {
-                return sprintf('%.0f', $val);
+        // Deteksi baris mulai data: format Dapodik (baris 5 = header dengan NIPD & Data Ayah, data mulai baris 7) atau fallback baris 2
+        $startRow = 2;
+        for ($probe = 1; $probe <= min(10, $highestRow); $probe++) {
+            $cB = strtolower(trim((string)$sheet->getCell("B{$probe}")->getValue()));
+            $cC = strtolower(trim((string)$sheet->getCell("C{$probe}")->getValue()));
+            if ($cB === 'nama' && ($cC === 'nipd' || str_contains($cC, 'nis'))) {
+                $cR6 = strtolower(trim((string)$sheet->getCell("R" . ($probe + 1))->getValue()));
+                $startRow = ($cR6 === 'nama') ? ($probe + 2) : ($probe + 1);
+                break;
             }
-            return trim((string)$val);
+        }
+
+        $parseDateCell = static function ($raw): string {
+            if ($raw === null || $raw === '') return '';
+            if (is_numeric($raw)) {
+                try {
+                    return \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject((float)$raw)->format('Y-m-d');
+                } catch (\Throwable $e) {
+                    return '';
+                }
+            }
+            $s = trim((string)$raw);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $s)) return $s;
+            $ts = strtotime(str_replace('/', '-', $s));
+            return $ts ? date('Y-m-d', $ts) : '';
         };
 
+        $fieldLabels = [
+            'nama'                 => 'Nama Lengkap',
+            'nisn'                 => 'NISN',
+            'nik'                  => 'NIK Siswa',
+            'gender'               => 'JK (L/P)',
+            'birthplace'           => 'Tempat Lahir',
+            'birthdate'            => 'Tanggal Lahir',
+            'birth_certificate_no' => 'No. Akta Lahir',
+            'address'              => 'Alamat',
+            'rt'                   => 'RT',
+            'rw'                   => 'RW',
+            'dusun'                => 'Dusun',
+            'kelurahan'            => 'Kelurahan',
+            'kecamatan'            => 'Kecamatan',
+            'kode_pos'             => 'Kode Pos',
+            'parent_phone'         => 'HP Ortu',
+            'parent_email'         => 'E-Mail',
+            'father_name'          => 'Nama Ayah',
+            'father_birth_year'    => 'Thn Lahir Ayah',
+            'father_education'     => 'Pendidikan Ayah',
+            'father_nik'           => 'NIK Ayah',
+            'mother_name'          => 'Nama Ibu',
+            'mother_birth_year'    => 'Thn Lahir Ibu',
+            'mother_education'     => 'Pendidikan Ibu',
+            'mother_nik'           => 'NIK Ibu',
+            'no_kk'                => 'No. KK',
+        ];
+
         $parsedRows = [];
-        $fileNamaSeen = [];
         $fileNisSeen = [];
-        $fileNisnSeen = [];
-        $fileNikSeen = [];
-        $fileMatchedIds = [];
+        $kkGroups = $dbKkParents;
         $newCount = 0;
         $updateCount = 0;
-        $unchangedCount = 0;
-        $invalidCount = 0;
+        $missingNisCount = 0;
+        $needsClassCount = 0;
+        $corruptNumCount = 0;
 
-        for ($row = 2; $row <= $highestRow; $row++) {
-            $nama = $readCellStr("B{$row}");
-            $nis = $readCellStr("C{$row}");
-            $nisn = $readCellStr("D{$row}");
-            $nik = $readCellStr("E{$row}");
-            $genderRaw = strtoupper($readCellStr("F{$row}"));
-            $birthplace = $readCellStr("G{$row}");
-            $birthdateRaw = trim((string)$sheet->getCell("H{$row}")->getValue());
-            $noKk = $readCellStr("I{$row}");
-            $fatherName = $readCellStr("J{$row}");
-            $parentPhone = $readCellStr("K{$row}");
-            $colLVal = $readCellStr("L{$row}");
-            $colMVal = $readCellStr("M{$row}");
-
-            // Check if empty row
-            if (empty($nama) && empty($nis) && empty($nik) && empty($nisn)) {
+        for ($row = $startRow; $row <= $highestRow; $row++) {
+            $nama = trim((string)($sheet->getCell("B{$row}")->getValue() ?? ''));
+            $nisNorm = $this->normalizeExcelIdNumber($sheet->getCell("C{$row}")->getValue(), 'generic');
+            $nis = $nisNorm['value'];
+            if ($nama === '' && $nis === '') {
                 continue;
             }
 
-            // Deteksi Smart Matching terhadap siswa aktif unit ini: NIS -> NISN -> NIK -> Nama Lengkap
-            $matchedStudent = null;
-            $matchVia = null;
-            $nisKey = strtolower($nis);
-            $nisTrim = ltrim($nisKey, '0');
-            $nisnKey = strtolower($nisn);
-            $nikKey = strtolower($nik);
-            $namaNorm = strtolower(preg_replace('/\s+/', ' ', $nama));
+            $jkRaw = strtoupper(trim((string)($sheet->getCell("D{$row}")->getValue() ?? 'L')));
+            $gender = ($jkRaw === 'P' || str_starts_with($jkRaw, 'PEREMPUAN')) ? 'P' : 'L';
+            $nisnNorm = $this->normalizeExcelIdNumber($sheet->getCell("E{$row}")->getValue(), 'nisn');
+            $birthplace = trim((string)($sheet->getCell("F{$row}")->getValue() ?? ''));
+            $birthdate = $parseDateCell($sheet->getCell("G{$row}")->getValue());
+            $nikNorm = $this->normalizeExcelIdNumber($sheet->getCell("H{$row}")->getValue(), 'nik');
+            $address = trim((string)($sheet->getCell("I{$row}")->getValue() ?? ''));
+            $rt = $this->normalizeExcelIdNumber($sheet->getCell("J{$row}")->getValue(), 'generic')['value'];
+            $rw = $this->normalizeExcelIdNumber($sheet->getCell("K{$row}")->getValue(), 'generic')['value'];
+            $dusun = trim((string)($sheet->getCell("L{$row}")->getValue() ?? ''));
+            $kelurahan = trim((string)($sheet->getCell("M{$row}")->getValue() ?? ''));
+            $kecamatan = trim((string)($sheet->getCell("N{$row}")->getValue() ?? ''));
+            $kodePos = $this->normalizeExcelIdNumber($sheet->getCell("O{$row}")->getValue(), 'generic')['value'];
+            $phoneNorm = $this->normalizeExcelIdNumber($sheet->getCell("P{$row}")->getValue(), 'phone');
+            $parentEmail = trim((string)($sheet->getCell("Q{$row}")->getValue() ?? ''));
 
-            if ($nisKey !== '' && isset($unitByNis[$nisKey])) {
-                $matchedStudent = $unitByNis[$nisKey];
-                $matchVia = 'NIS';
-            } elseif ($nisTrim !== '' && isset($unitByNisTrim[$nisTrim])) {
-                $matchedStudent = $unitByNisTrim[$nisTrim];
-                $matchVia = 'NIS (format angka)';
-            } elseif ($nisnKey !== '' && isset($unitByNisn[$nisnKey])) {
-                $matchedStudent = $unitByNisn[$nisnKey];
-                $matchVia = 'NISN';
-            } elseif ($nikKey !== '' && isset($unitByNik[$nikKey])) {
-                $matchedStudent = $unitByNik[$nikKey];
-                $matchVia = 'NIK';
-            } elseif ($namaNorm !== '' && isset($unitByName[$namaNorm])) {
-                $matchedStudent = $unitByName[$namaNorm];
-                $matchVia = 'Nama Lengkap';
-            }
+            $fatherName = trim((string)($sheet->getCell("R{$row}")->getValue() ?? ''));
+            $fatherYear = trim((string)($sheet->getCell("S{$row}")->getValue() ?? ''));
+            if ($fatherYear === '0') $fatherYear = '';
+            $fatherEdu = trim((string)($sheet->getCell("T{$row}")->getValue() ?? ''));
+            $fatherNikNorm = $this->normalizeExcelIdNumber($sheet->getCell("U{$row}")->getValue(), 'nik');
 
-            $isUpdate = ($matchedStudent !== null);
-            $matchedId = $isUpdate ? (int)$matchedStudent['id'] : 0;
-            $errors = [];
+            $motherName = trim((string)($sheet->getCell("V{$row}")->getValue() ?? ''));
+            $motherYear = trim((string)($sheet->getCell("W{$row}")->getValue() ?? ''));
+            if ($motherYear === '0') $motherYear = '';
+            $motherEdu = trim((string)($sheet->getCell("X{$row}")->getValue() ?? ''));
+            $motherNikNorm = $this->normalizeExcelIdNumber($sheet->getCell("Y{$row}")->getValue(), 'nik');
 
-            if ($isUpdate) {
-                if (isset($fileMatchedIds[$matchedId])) {
-                    $errors[] = "Santri '{$matchedStudent['nama']}' (NIS: {$matchedStudent['nis']}) muncul lebih dari 1x di berkas Excel (baris {$fileMatchedIds[$matchedId]}).";
-                } else {
-                    $fileMatchedIds[$matchedId] = $row;
+            $rombelExcel = trim((string)($sheet->getCell("Z{$row}")->getValue() ?? ''));
+            $aktaNo = trim((string)($sheet->getCell("AA{$row}")->getValue() ?? ''));
+            $noKkNorm = $this->normalizeExcelIdNumber($sheet->getCell("AB{$row}")->getValue(), 'no_kk');
+
+            $corruptedFields = [];
+            foreach ([
+                'nik'        => $nikNorm,
+                'father_nik' => $fatherNikNorm,
+                'mother_nik' => $motherNikNorm,
+                'no_kk'      => $noKkNorm,
+            ] as $fKey => $fNorm) {
+                if (!empty($fNorm['corrupted'])) {
+                    $corruptedFields[$fKey] = $fNorm['warning'];
                 }
             }
-
-            // 1. Validasi Nama
-            if (!$isUpdate && empty($nama)) {
-                $errors[] = "Nama santri wajib diisi.";
-            } elseif (!empty($nama)) {
-                if (isset($fileNamaSeen[$namaNorm])) {
-                    $errors[] = "Nama santri '{$nama}' duplikat di dalam berkas Excel (baris {$fileNamaSeen[$namaNorm]}).";
-                } else {
-                    $fileNamaSeen[$namaNorm] = $row;
-                }
-                if ($isUpdate && isset($unitByName[$namaNorm]) && (int)$unitByName[$namaNorm]['id'] !== $matchedId) {
-                    $errors[] = "Nama '{$nama}' sudah digunakan oleh santri lain di unit ini (NIS: {$unitByName[$namaNorm]['nis']}).";
-                }
+            if (!empty($corruptedFields)) {
+                $corruptNumCount++;
             }
 
-            // 2. Validasi NIS
-            if (!$isUpdate && empty($nis)) {
-                $errors[] = "NIS wajib diisi.";
-            } elseif (!empty($nis)) {
+            // Anchor: NIS siswa
+            $nisMissing = ($nis === '');
+            $nisDuplicateInFile = false;
+            if (!$nisMissing) {
+                $nisKey = strtolower($nis);
                 if (isset($fileNisSeen[$nisKey])) {
-                    $errors[] = "NIS '{$nis}' duplikat di dalam berkas Excel (baris {$fileNisSeen[$nisKey]}).";
+                    $nisDuplicateInFile = true;
                 } else {
                     $fileNisSeen[$nisKey] = $row;
                 }
-                if (isset($globalNisMap[$nisKey]) && $globalNisMap[$nisKey]['id'] !== $matchedId) {
-                    $errors[] = "NIS '{$nis}' sudah terdaftar untuk santri lain: {$globalNisMap[$nisKey]['nama']}.";
-                }
-            }
-
-            // 2b. Validasi NISN (jika diisi)
-            if (!empty($nisn)) {
-                if (isset($fileNisnSeen[$nisnKey])) {
-                    $errors[] = "NISN '{$nisn}' duplikat di dalam berkas Excel (baris {$fileNisnSeen[$nisnKey]}).";
-                } else {
-                    $fileNisnSeen[$nisnKey] = $row;
-                }
-                if (isset($globalNisnMap[$nisnKey]) && $globalNisnMap[$nisnKey]['id'] !== $matchedId) {
-                    $errors[] = "NISN '{$nisn}' sudah terdaftar untuk santri lain: {$globalNisnMap[$nisnKey]['nama']}.";
-                }
-            }
-
-            // 2c. Validasi NIK (jika diisi)
-            if (!empty($nik)) {
-                if (isset($fileNikSeen[$nikKey])) {
-                    $errors[] = "NIK '{$nik}' duplikat di dalam berkas Excel (baris {$fileNikSeen[$nikKey]}).";
-                } else {
-                    $fileNikSeen[$nikKey] = $row;
-                }
-                if (isset($globalNikMap[$nikKey]) && $globalNikMap[$nikKey]['id'] !== $matchedId) {
-                    $errors[] = "NIK '{$nik}' sudah terdaftar untuk santri lain: {$globalNikMap[$nikKey]['nama']}.";
-                }
-            }
-
-            // 3. Validasi Jenis Kelamin
-            $gender = $isUpdate ? ($matchedStudent['gender'] ?? 'L') : 'L';
-            if (!empty($genderRaw)) {
-                if (!in_array($genderRaw, ['L', 'P', 'LAKI-LAKI', 'PEREMPUAN'], true)) {
-                    $errors[] = "Jenis Kelamin '{$genderRaw}' tidak valid (wajib L atau P).";
-                } else {
-                    $gender = str_starts_with($genderRaw, 'P') ? 'P' : 'L';
-                }
-            } elseif (!$isUpdate) {
-                $errors[] = "Jenis Kelamin wajib diisi (L atau P).";
-            }
-
-            // 4. Tanggal Lahir
-            $birthdate = null;
-            if (is_numeric($birthdateRaw) && (float)$birthdateRaw > 0) {
-                try {
-                    $birthdate = date('Y-m-d', \PhpOffice\PhpSpreadsheet\Shared\Date::excelToTimestamp((float)$birthdateRaw));
-                } catch (\Throwable) {
-                    $birthdate = null;
-                }
-            } elseif (!empty($birthdateRaw)) {
-                if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $birthdateRaw)) {
-                    $birthdate = $birthdateRaw;
-                } elseif (preg_match('/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/', $birthdateRaw, $matches)) {
-                    $birthdate = sprintf('%04d-%02d-%02d', (int)$matches[3], (int)$matches[2], (int)$matches[1]);
-                } else {
-                    $errors[] = "Format tanggal lahir '{$birthdateRaw}' tidak valid.";
-                }
-            }
-
-            // 5. Email & Kelas (Backward compatibility check)
-            $parentEmail = '';
-            $classNameRaw = '';
-            if (filter_var($colLVal, FILTER_VALIDATE_EMAIL)) {
-                $parentEmail = $colLVal;
-                $classNameRaw = $colMVal;
-            } elseif (!empty($colMVal)) {
-                $parentEmail = $colLVal;
-                $classNameRaw = $colMVal;
             } else {
-                if (isset($classMap[strtolower($colLVal)]) || isset($normalizedClassMap[$normalize($colLVal)])) {
-                    $classNameRaw = $colLVal;
-                } else {
-                    $parentEmail = $colLVal;
-                    $classNameRaw = $colMVal;
-                }
+                $missingNisCount++;
             }
 
-            if (!empty($parentEmail) && !filter_var($parentEmail, FILTER_VALIDATE_EMAIL)) {
-                $errors[] = "Format email orang tua '{$parentEmail}' tidak valid.";
-            }
-
-            // 6. Validasi Kelas dengan normalisasi toleran
-            $targetClassId = null;
-            $targetClassName = $classNameRaw;
-            if (!empty($classNameRaw)) {
-                $classKey = strtolower($classNameRaw);
-                $normClassKey = $normalize($classNameRaw);
-                if (isset($classMap[$classKey])) {
-                    $targetClassId = $classMap[$classKey]['id'];
-                    $targetClassName = $classMap[$classKey]['name'];
-                } elseif (isset($normalizedClassMap[$normClassKey])) {
-                    $targetClassId = $normalizedClassMap[$normClassKey]['id'];
-                    $targetClassName = $normalizedClassMap[$normClassKey]['name'];
-                } else {
-                    $errors[] = "Kelas '{$classNameRaw}' tidak ditemukan di unit ini.";
-                }
-            }
-
-            // Hitung diff perubahan untuk baris UPDATE (sel kosong di Excel tidak menimpa data lama)
-            $changes = [];
+            $matchedStudent = (!$nisMissing && isset($unitByNis[strtolower($nis)])) ? $unitByNis[strtolower($nis)] : null;
+            $isUpdate = ($matchedStudent !== null);
             if ($isUpdate) {
-                $compareFields = [
-                    'nama'         => ['label' => 'Nama', 'val' => $nama],
-                    'nis'          => ['label' => 'NIS', 'val' => $nis],
-                    'nisn'         => ['label' => 'NISN', 'val' => $nisn],
-                    'nik'          => ['label' => 'NIK', 'val' => $nik],
-                    'gender'       => ['label' => 'JK', 'val' => !empty($genderRaw) ? $gender : ''],
-                    'birthplace'   => ['label' => 'Tempat Lahir', 'val' => $birthplace],
-                    'birthdate'    => ['label' => 'Tgl Lahir', 'val' => $birthdate ?? ''],
-                    'no_kk'        => ['label' => 'No. KK', 'val' => $noKk],
-                    'father_name'  => ['label' => 'Nama Wali', 'val' => $fatherName],
-                    'parent_phone' => ['label' => 'No. HP', 'val' => $parentPhone],
-                    'parent_email' => ['label' => 'Email Ortu', 'val' => $parentEmail],
-                ];
-                foreach ($compareFields as $fKey => $fMeta) {
-                    $newVal = trim((string)$fMeta['val']);
-                    $oldVal = trim((string)($matchedStudent[$fKey] ?? ''));
-                    if ($newVal !== '' && $newVal !== $oldVal) {
-                        $changes[] = [
-                            'field' => $fKey,
-                            'label' => $fMeta['label'],
-                            'old'   => $oldVal !== '' ? $oldVal : '(kosong)',
-                            'new'   => $newVal
+                $updateCount++;
+            } else {
+                $newCount++;
+            }
+
+            // Cek rombel di sistem (hanya kelas yang sudah dibuat di sistem!)
+            $matchedClass = null;
+            if ($rombelExcel !== '') {
+                $rLow = strtolower($rombelExcel);
+                $rNorm = $normalizeClass($rombelExcel);
+                if (isset($classMap[$rLow])) {
+                    $matchedClass = $classMap[$rLow];
+                } elseif (isset($normalizedClassMap[$rNorm])) {
+                    $matchedClass = $normalizedClassMap[$rNorm];
+                }
+            }
+
+            $classStatus = 'matched';
+            $classChoice = '';
+            if ($matchedClass) {
+                $classChoice = (string)$matchedClass['id'];
+            } else {
+                $classStatus = 'needs_selection';
+                $needsClassCount++;
+                if ($isUpdate && !empty($matchedStudent['class_id'])) {
+                    $classChoice = (string)$matchedStudent['class_id'];
+                    $classStatus = 'keep_existing';
+                    $needsClassCount--;
+                }
+            }
+
+            $incoming = [
+                'nama'                 => $nama,
+                'nis'                  => $nis,
+                'nisn'                 => $nisnNorm['value'],
+                'nik'                  => $nikNorm['value'],
+                'gender'               => $gender,
+                'birthplace'           => $birthplace,
+                'birthdate'            => $birthdate,
+                'birth_certificate_no' => $aktaNo,
+                'address'              => $address,
+                'rt'                   => $rt,
+                'rw'                   => $rw,
+                'dusun'                => $dusun,
+                'kelurahan'            => $kelurahan,
+                'kecamatan'            => $kecamatan,
+                'kode_pos'             => $kodePos,
+                'parent_phone'         => $phoneNorm['value'],
+                'parent_email'         => $parentEmail,
+                'father_name'          => $fatherName,
+                'father_birth_year'    => $fatherYear,
+                'father_education'     => $fatherEdu,
+                'father_nik'           => $fatherNikNorm['value'],
+                'mother_name'          => $motherName,
+                'mother_birth_year'    => $motherYear,
+                'mother_education'     => $motherEdu,
+                'mother_nik'           => $motherNikNorm['value'],
+                'no_kk'                => $noKkNorm['value'],
+            ];
+
+            $diffs = [];
+            if ($isUpdate) {
+                foreach ($fieldLabels as $col => $lbl) {
+                    $oldVal = trim((string)($matchedStudent[$col] ?? ''));
+                    $newVal = trim((string)($incoming[$col] ?? ''));
+                    if ($newVal !== '' && strcasecmp($oldVal, $newVal) !== 0 && $oldVal !== $newVal) {
+                        $diffs[] = [
+                            'field' => $col,
+                            'label' => $lbl,
+                            'old'   => $oldVal,
+                            'new'   => $newVal,
                         ];
                     }
                 }
-                $oldClassId = (int)($matchedStudent['class_id'] ?? 0);
-                if ($targetClassId !== null && (int)$targetClassId !== $oldClassId) {
-                    $changes[] = [
-                        'field' => 'class_id',
-                        'label' => 'Kelas',
-                        'old'   => !empty($matchedStudent['class_name']) ? $matchedStudent['class_name'] : '(belum ada)',
-                        'new'   => $targetClassName
-                    ];
-                }
-
-                // Jika siswa lama ditemukan, tanpa error, dan semua kolom identik -> lewati otomatis
-                if (empty($errors) && empty($changes)) {
-                    $unchangedCount++;
-                    continue;
-                }
-            } else {
-                if (empty($noKk)) {
-                    $noKk = !empty($nis) ? 'KK-' . $nis : 'KK-AUTO';
-                }
             }
 
-            $isValid = empty($errors);
-            if ($isValid) {
-                if ($isUpdate) {
-                    $updateCount++;
-                } else {
-                    $newCount++;
-                }
-            } else {
-                $invalidCount++;
+            if ($noKkNorm['value'] !== '' && empty($noKkNorm['corrupted'])) {
+                $kkGroups[$noKkNorm['value']][] = [
+                    'student_id'  => $isUpdate ? (int)$matchedStudent['id'] : 0,
+                    'nis'         => $nis,
+                    'nama'        => $nama,
+                    'father_name' => $fatherName,
+                    'mother_name' => $motherName,
+                ];
             }
 
             $parsedRows[] = [
-                'temp_id'            => $row,
-                'row_num'            => $row,
-                'action_type'        => $isUpdate ? 'update' : 'insert',
-                'matched_student_id' => $isUpdate ? $matchedId : null,
-                'match_via'          => $matchVia,
-                'changes'            => $changes,
-                'nama'               => $nama !== '' ? $nama : ($matchedStudent['nama'] ?? ''),
-                'nis'                => $nis !== '' ? $nis : ($matchedStudent['nis'] ?? ''),
-                'nisn'               => $nisn,
-                'nik'                => $nik,
-                'gender'             => $gender,
-                'birthplace'         => $birthplace,
-                'birthdate'          => $birthdate,
-                'no_kk'              => $noKk,
-                'father_name'        => $fatherName,
-                'parent_phone'       => $parentPhone,
-                'parent_email'       => $parentEmail,
-                'class_id'           => $targetClassId,
-                'class_name'         => $targetClassName !== '' ? $targetClassName : ($matchedStudent['class_name'] ?? ''),
-                'is_valid'           => $isValid,
-                'errors'             => $errors
+                'row_num'               => $row,
+                'action_type'           => $isUpdate ? 'update' : 'insert',
+                'matched_student_id'    => $isUpdate ? (int)$matchedStudent['id'] : null,
+                'nis_missing'           => $nisMissing,
+                'nis_duplicate_in_file' => $nisDuplicateInFile,
+                'corrupted_fields'      => $corruptedFields,
+                'rombel_excel'          => $rombelExcel,
+                'class_status'          => $classStatus,
+                'class_choice'          => $classChoice,
+                'current_class_name'    => $isUpdate ? (string)($matchedStudent['class_name'] ?? '') : '',
+                'diffs'                 => $diffs,
+                'data'                  => $incoming,
             ];
         }
 
+        // Deteksi konflik No. KK sama tetapi nama Ayah atau Ibu berbeda
+        $kkConflicts = [];
+        foreach ($kkGroups as $kkNum => $members) {
+            if (count($members) < 2) continue;
+            $fatherMap = [];
+            $motherMap = [];
+            foreach ($members as $m) {
+                $fn = trim($m['father_name']);
+                $mn = trim($m['mother_name']);
+                if ($fn !== '') $fatherMap[strtolower($fn)] = $fn;
+                if ($mn !== '') $motherMap[strtolower($mn)] = $mn;
+            }
+            if (count($fatherMap) > 1 || count($motherMap) > 1) {
+                $kkConflicts[] = [
+                    'no_kk'          => $kkNum,
+                    'students'       => array_values(array_map(static fn($m) => ['nis' => $m['nis'], 'nama' => $m['nama']], $members)),
+                    'father_options' => array_values($fatherMap),
+                    'mother_options' => array_values($motherMap),
+                ];
+            }
+        }
+
         $responseData = [
-            'success'         => true,
-            'unit_id'         => $unitId,
-            'unit_name'       => $unitName,
-            'total_rows'      => count($parsedRows),
-            'new_count'       => $newCount,
-            'update_count'    => $updateCount,
-            'unchanged_count' => $unchangedCount,
-            'valid_count'     => $newCount + $updateCount,
-            'invalid_count'   => $invalidCount,
-            'rows'            => $parsedRows
+            'success'      => true,
+            'unit_id'      => $unitId,
+            'unit_name'    => $unitName,
+            'classes'      => $classList,
+            'kk_conflicts' => $kkConflicts,
+            'summary'      => [
+                'total_rows'        => count($parsedRows),
+                'new_count'         => $newCount,
+                'update_count'      => $updateCount,
+                'missing_nis_count' => $missingNisCount,
+                'needs_class_count' => $needsClassCount,
+                'corrupt_num_count' => $corruptNumCount,
+                'kk_conflict_count' => count($kkConflicts),
+            ],
+            'rows' => $parsedRows,
         ];
 
         if ($isAjax) {
             header('Content-Type: application/json; charset=utf-8');
-            echo json_encode($responseData);
-            return;
-        } else {
-            $_SESSION['pending_student_import'] = $responseData;
-            $this->redirect(Auth::baseUrl() . "/students?unit_id={$unitId}");
+            echo json_encode($responseData, JSON_UNESCAPED_UNICODE);
             return;
         }
+        $_SESSION['pending_student_import'] = $responseData;
+        $this->redirect(Auth::baseUrl() . "/students?unit_id={$unitId}");
     }
 
     // --- KONFIRMASI SIMPAN DATA SISWA HASIL VERIFIKASI ---
     public function confirmImportStudents(): void {
+        $this->ensureStudentDapodikSchema();
         header('Content-Type: application/json; charset=utf-8');
         $this->requireRole(['operator_sekolah', 'operator_yayasan']);
         $isYayasan = Auth::hasRole('operator_yayasan');
         $unitId = $isYayasan ? (int)($_POST['unit_id'] ?? Auth::unitId()) : Auth::unitId();
         $taId = Auth::academicYearId();
 
-        $studentsJson = $_POST['students_json'] ?? '';
-        $students = json_decode($studentsJson, true);
+        $students = json_decode($_POST['students_json'] ?? '', true);
+        $kkResolutions = json_decode($_POST['kk_resolutions_json'] ?? '{}', true);
+        if (!is_array($kkResolutions)) {
+            $kkResolutions = [];
+        }
 
         if (!is_array($students) || empty($students)) {
-            echo json_encode(['success' => false, 'message' => 'Tidak ada data siswa valid yang dikirim untuk disimpan.']);
+            echo json_encode(['success' => false, 'message' => 'Tidak ada data siswa yang dikirim untuk disimpan.']);
             return;
         }
+
+        $validClassRows = Database::fetchAll("SELECT id FROM classes WHERE unit_id = ?", [$unitId]);
+        $validClassIds = array_map(static fn($r) => (int)$r['id'], $validClassRows);
 
         $parentRole = Database::fetch("SELECT id FROM roles WHERE name = 'orang_tua'");
         $parentRoleId = $parentRole ? (int)$parentRole['id'] : 18;
 
+        $allCols = [
+            'nama', 'nis', 'nisn', 'nik', 'gender', 'birthplace', 'birthdate', 'birth_certificate_no',
+            'address', 'rt', 'rw', 'dusun', 'kelurahan', 'kecamatan', 'kode_pos',
+            'parent_phone', 'parent_email',
+            'father_name', 'father_birth_year', 'father_education', 'father_nik',
+            'mother_name', 'mother_birth_year', 'mother_education', 'mother_nik',
+            'no_kk'
+        ];
+
         $imported = 0;
         $updated = 0;
-        $parentSynced = 0;
         $skipped = 0;
         $errors = [];
 
         Database::beginTransaction();
         try {
             foreach ($students as $s) {
-                // Pastikan hanya baris valid yang disimpan
-                if (empty($s['is_valid'])) {
+                if (empty($s['selected'])) {
                     $skipped++;
                     continue;
                 }
 
-                $actionType = $s['action_type'] ?? 'insert';
-                $matchedStudentId = !empty($s['matched_student_id']) ? (int)$s['matched_student_id'] : 0;
+                $nis = trim((string)($s['nis'] ?? ''));
+                $nama = trim((string)($s['nama'] ?? ''));
+                if ($nis === '' || $nama === '') {
+                    $skipped++;
+                    $errors[] = "Baris dengan nama '{$nama}' dilewati karena NIS wajib diisi.";
+                    continue;
+                }
 
-                if ($actionType === 'update' && $matchedStudentId > 0) {
-                    $existing = Database::fetch("SELECT * FROM students WHERE id = ? AND unit_id = ?", [$matchedStudentId, $unitId]);
-                    if (!$existing) {
+                $classChoice = trim((string)($s['class_choice'] ?? ''));
+                if ($classChoice === '') {
+                    $skipped++;
+                    $errors[] = "Siswa '{$nama}' (NIS: {$nis}) belum dipilih rombel kelasnya (atau pilih Tanpa Rombel).";
+                    continue;
+                }
+                $targetClassId = null;
+                if ($classChoice !== '__NONE__') {
+                    $cid = (int)$classChoice;
+                    if (!in_array($cid, $validClassIds, true)) {
                         $skipped++;
-                        $errors[] = "Data siswa lama (ID #{$matchedStudentId}) tidak ditemukan di unit ini.";
+                        $errors[] = "Kelas tidak valid untuk siswa '{$nama}' (NIS: {$nis}).";
                         continue;
                     }
+                    $targetClassId = $cid;
+                }
 
-                    $nama = trim((string)($s['nama'] ?? ''));
-                    $nis = trim((string)($s['nis'] ?? ''));
-                    $nisn = trim((string)($s['nisn'] ?? ''));
-                    $nik = trim((string)($s['nik'] ?? ''));
-                    $gender = in_array(strtoupper((string)($s['gender'] ?? '')), ['L', 'P'], true) ? strtoupper((string)$s['gender']) : '';
-                    $birthplace = trim((string)($s['birthplace'] ?? ''));
-                    $birthdate = !empty($s['birthdate']) ? trim((string)$s['birthdate']) : '';
-                    $noKk = trim((string)($s['no_kk'] ?? ''));
-                    $fatherName = trim((string)($s['father_name'] ?? ''));
-                    $parentPhone = trim((string)($s['parent_phone'] ?? ''));
-                    $parentEmail = trim((string)($s['parent_email'] ?? ''));
-                    $classId = !empty($s['class_id']) ? (int)$s['class_id'] : 0;
-
-                    // Guard bentrok identitas terhadap siswa lain
-                    if ($nis !== '' && Database::fetch("SELECT id FROM students WHERE nis = ? AND id != ?", [$nis, $matchedStudentId])) {
-                        $skipped++;
-                        $errors[] = "NIS '{$nis}' bentrok dengan siswa lain.";
-                        continue;
+                // Terapkan resolusi konflik nama orang tua per No. KK
+                $noKk = trim((string)($s['no_kk'] ?? ''));
+                if ($noKk !== '' && isset($kkResolutions[$noKk])) {
+                    if (!empty($kkResolutions[$noKk]['father_name'])) {
+                        $s['father_name'] = trim((string)$kkResolutions[$noKk]['father_name']);
                     }
-                    if ($nisn !== '' && Database::fetch("SELECT id FROM students WHERE nisn = ? AND id != ?", [$nisn, $matchedStudentId])) {
-                        $skipped++;
-                        $errors[] = "NISN '{$nisn}' bentrok dengan siswa lain.";
-                        continue;
+                    if (!empty($kkResolutions[$noKk]['mother_name'])) {
+                        $s['mother_name'] = trim((string)$kkResolutions[$noKk]['mother_name']);
                     }
-                    if ($nik !== '' && Database::fetch("SELECT id FROM students WHERE nik = ? AND id != ?", [$nik, $matchedStudentId])) {
-                        $skipped++;
-                        $errors[] = "NIK '{$nik}' bentrok dengan siswa lain.";
-                        continue;
-                    }
+                }
 
-                    $candidateFields = [
-                        'nama'         => $nama,
-                        'nis'          => $nis,
-                        'nisn'         => $nisn,
-                        'nik'          => $nik,
-                        'gender'       => $gender,
-                        'birthplace'   => $birthplace,
-                        'birthdate'    => $birthdate,
-                        'no_kk'        => $noKk,
-                        'father_name'  => $fatherName,
-                        'parent_phone' => $parentPhone,
-                        'parent_email' => $parentEmail,
-                    ];
+                $existing = Database::fetch("SELECT * FROM students WHERE unit_id = ? AND nis = ? LIMIT 1", [$unitId, $nis]);
 
-                    $setCols = [];
-                    $setParams = [];
-                    $oldDiff = [];
-                    $newDiff = [];
-                    foreach ($candidateFields as $col => $newVal) {
-                        $oldVal = trim((string)($existing[$col] ?? ''));
-                        if ($newVal !== '' && $newVal !== $oldVal) {
-                            $setCols[] = "{$col} = ?";
-                            $setParams[] = $newVal;
-                            $oldDiff[$col] = $oldVal;
-                            $newDiff[$col] = $newVal;
-                        }
-                    }
-
-                    if (!empty($setCols)) {
-                        $setParams[] = $matchedStudentId;
-                        Database::execute("UPDATE students SET " . implode(', ', $setCols) . " WHERE id = ?", $setParams);
-                    }
-
-                    // Sinkronisasi Akun Login Orang Tua (users.username = no_kk, phone, email)
-                    $oldKk = trim((string)($existing['no_kk'] ?? ''));
-                    $oldParentId = (int)($existing['parent_user_id'] ?? 0);
-                    $targetParentId = $oldParentId;
-                    $effectiveNama = $nama !== '' ? $nama : (string)$existing['nama'];
-                    $effectivePhone = $parentPhone !== '' ? $parentPhone : (string)($existing['parent_phone'] ?? '');
-                    $effectiveEmail = $parentEmail !== '' ? $parentEmail : (string)($existing['parent_email'] ?? '');
-                    $effectiveFather = $fatherName !== '' ? $fatherName : (string)($existing['father_name'] ?? '');
-
-                    if ($noKk !== '' && $noKk !== $oldKk) {
-                        $existingTargetUser = Database::fetch("SELECT id FROM users WHERE username = ?", [$noKk]);
-                        if ($existingTargetUser) {
-                            // Relink ke akun keluarga dengan No. KK baru (Multi-Child / Sibling Linkage)
-                            $targetParentId = (int)$existingTargetUser['id'];
-                            Database::execute("UPDATE students SET parent_user_id = ? WHERE id = ?", [$targetParentId, $matchedStudentId]);
-                            $parentSynced++;
-                        } elseif ($oldParentId > 0) {
-                            $otherChildren = Database::fetch("SELECT COUNT(*) as c FROM students WHERE parent_user_id = ? AND id != ?", [$oldParentId, $matchedStudentId]);
-                            if ((int)($otherChildren['c'] ?? 0) === 0) {
-                                // Perbarui username akun ortu lama ke No. KK baru tanpa mengubah password
-                                Database::execute("UPDATE users SET username = ? WHERE id = ?", [$noKk, $oldParentId]);
-                                $parentSynced++;
-                            } else {
-                                // Akun lama dipakai anak lain -> buat akun baru untuk No. KK baru
-                                $pHash = password_hash('password123', PASSWORD_DEFAULT);
-                                $pName = $effectiveFather !== '' ? $effectiveFather : ('Orang Tua ' . $effectiveNama);
-                                Database::execute(
-                                    "INSERT INTO users (username, password_hash, full_name, email, phone, unit_id, is_active, force_change_password)
-                                     VALUES (?, ?, ?, ?, ?, ?, 1, 0)",
-                                    [$noKk, $pHash, $pName, $effectiveEmail ?: null, $effectivePhone ?: null, $unitId]
-                                );
-                                $targetParentId = (int)Database::lastInsertId();
-                                Database::execute("INSERT IGNORE INTO user_roles (user_id, role_id, is_primary) VALUES (?, ?, 1)", [$targetParentId, $parentRoleId]);
-                                Database::execute("UPDATE students SET parent_user_id = ? WHERE id = ?", [$targetParentId, $matchedStudentId]);
-                                $parentSynced++;
-                            }
-                        } else {
-                            $pHash = password_hash('password123', PASSWORD_DEFAULT);
-                            $pName = $effectiveFather !== '' ? $effectiveFather : ('Orang Tua ' . $effectiveNama);
-                            Database::execute(
-                                "INSERT INTO users (username, password_hash, full_name, email, phone, unit_id, is_active, force_change_password)
-                                 VALUES (?, ?, ?, ?, ?, ?, 1, 0)",
-                                [$noKk, $pHash, $pName, $effectiveEmail ?: null, $effectivePhone ?: null, $unitId]
-                            );
-                            $targetParentId = (int)Database::lastInsertId();
-                            Database::execute("INSERT IGNORE INTO user_roles (user_id, role_id, is_primary) VALUES (?, ?, 1)", [$targetParentId, $parentRoleId]);
-                            Database::execute("UPDATE students SET parent_user_id = ? WHERE id = ?", [$targetParentId, $matchedStudentId]);
-                            $parentSynced++;
-                        }
-                    }
-
-                    if ($targetParentId > 0) {
-                        $uParent = Database::fetch("SELECT full_name, phone, email FROM users WHERE id = ?", [$targetParentId]);
-                        if ($uParent) {
-                            $uSets = [];
-                            $uParams = [];
-                            if ($parentPhone !== '' && $parentPhone !== trim((string)($uParent['phone'] ?? ''))) {
-                                $uSets[] = "phone = ?";
-                                $uParams[] = $parentPhone;
-                            }
-                            if ($parentEmail !== '' && $parentEmail !== trim((string)($uParent['email'] ?? ''))) {
-                                $uSets[] = "email = ?";
-                                $uParams[] = $parentEmail;
-                            }
-                            $currUName = trim((string)($uParent['full_name'] ?? ''));
-                            if ($fatherName !== '' && ($currUName === '' || str_starts_with($currUName, 'Orang Tua '))) {
-                                $uSets[] = "full_name = ?";
-                                $uParams[] = $fatherName;
-                            }
-                            if (!empty($uSets)) {
-                                $uParams[] = $targetParentId;
-                                Database::execute("UPDATE users SET " . implode(', ', $uSets) . " WHERE id = ?", $uParams);
-                                if ($noKk === '' || $noKk === $oldKk) {
-                                    $parentSynced++;
-                                }
-                            }
-                        }
-                    }
-
-                    // Update penempatan kelas jika dipilih kelas baru pada TA aktif
-                    if ($classId > 0) {
-                        $existingCs = Database::fetch(
-                            "SELECT id, class_id FROM class_students WHERE student_id = ? AND academic_year_id = ? AND status = 'Aktif' ORDER BY id DESC LIMIT 1",
-                            [$matchedStudentId, $taId]
+                // Sinkron akun login orang tua (hanya jika No KK valid & tidak kosong)
+                $parentUserId = $existing ? ($existing['parent_user_id'] ?? null) : null;
+                if ($noKk !== '') {
+                    $pUser = Database::fetch("SELECT id FROM users WHERE username = ?", [$noKk]);
+                    $fName = trim((string)($s['father_name'] ?? ''));
+                    $pPhone = trim((string)($s['parent_phone'] ?? ''));
+                    $pEmail = trim((string)($s['parent_email'] ?? ''));
+                    if (!$pUser) {
+                        $pHash = password_hash('password123', PASSWORD_DEFAULT);
+                        Database::execute(
+                            "INSERT INTO users (username, password_hash, full_name, email, phone, unit_id, is_active, force_change_password)
+                             VALUES (?, ?, ?, ?, ?, ?, 1, 0)",
+                            [$noKk, $pHash, $fName ?: "Orang Tua {$nama}", $pEmail ?: null, $pPhone ?: null, $unitId]
                         );
-                        if ($existingCs) {
-                            if ((int)$existingCs['class_id'] !== $classId) {
-                                Database::execute("UPDATE class_students SET class_id = ? WHERE id = ?", [$classId, $existingCs['id']]);
-                                $oldDiff['class_id'] = $existingCs['class_id'];
-                                $newDiff['class_id'] = $classId;
-                            }
-                        } else {
-                            Database::execute(
-                                "INSERT INTO class_students (class_id, student_id, academic_year_id, status) VALUES (?, ?, ?, 'Aktif')
-                                 ON DUPLICATE KEY UPDATE class_id = VALUES(class_id), status = 'Aktif'",
-                                [$classId, $matchedStudentId, $taId]
-                            );
-                            $oldDiff['class_id'] = null;
-                            $newDiff['class_id'] = $classId;
+                        $parentUserId = (int)Database::lastInsertId();
+                        Database::execute("INSERT IGNORE INTO user_roles (user_id, role_id, is_primary) VALUES (?, ?, 1)", [$parentUserId, $parentRoleId]);
+                    } else {
+                        $parentUserId = (int)$pUser['id'];
+                        if ($fName !== '') {
+                            Database::execute("UPDATE users SET full_name = ? WHERE id = ?", [$fName, $parentUserId]);
                         }
                     }
+                }
 
-                    AuditLog::log('BULK_UPDATE_STUDENT_IMPORT', 'students', $matchedStudentId, $oldDiff, $newDiff);
+                if ($existing) {
+                    $studentId = (int)$existing['id'];
+                    $setCols = ["parent_user_id = ?", "updated_at = NOW()"];
+                    $setParams = [$parentUserId];
+                    foreach ($allCols as $col) {
+                        if ($col === 'nis') continue;
+                        $val = trim((string)($s[$col] ?? ''));
+                        if ($col === 'birthdate' && $val === '') {
+                            continue;
+                        }
+                        if ($val !== '') {
+                            $setCols[] = "{$col} = ?";
+                            $setParams[] = $val;
+                        }
+                    }
+                    $setParams[] = $studentId;
+                    Database::execute("UPDATE students SET " . implode(', ', $setCols) . " WHERE id = ?", $setParams);
                     $updated++;
-                    continue;
-                }
-
-                // Jalur INSERT Siswa Baru
-                $nama = trim($s['nama'] ?? '');
-                $nis = trim($s['nis'] ?? '');
-                if (empty($nama) || empty($nis)) {
-                    $skipped++;
-                    continue;
-                }
-
-                // Cek lagi ke database untuk mengantisipasi duplikasi NIS, NISN, NIK, dan Nama
-                $sCheck = Database::fetch("SELECT id FROM students WHERE nis = ?", [$nis]);
-                if ($sCheck) {
-                    $skipped++;
-                    $errors[] = "NIS '{$nis}' ({$nama}) sudah terdaftar di sistem.";
-                    continue;
-                }
-
-                $nisn = trim($s['nisn'] ?? '');
-                if (!empty($nisn)) {
-                    $nisnCheck = Database::fetch("SELECT id, nama FROM students WHERE nisn = ?", [$nisn]);
-                    if ($nisnCheck) {
-                        $skipped++;
-                        $errors[] = "NISN '{$nisn}' ({$nama}) sudah terdaftar di sistem untuk {$nisnCheck['nama']}.";
-                        continue;
-                    }
-                }
-
-                $nik = trim($s['nik'] ?? '');
-                if (!empty($nik)) {
-                    $nikCheck = Database::fetch("SELECT id, nama FROM students WHERE nik = ?", [$nik]);
-                    if ($nikCheck) {
-                        $skipped++;
-                        $errors[] = "NIK '{$nik}' ({$nama}) sudah terdaftar di sistem untuk {$nikCheck['nama']}.";
-                        continue;
-                    }
-                }
-
-                $namaCheck = Database::fetch("SELECT id, nis FROM students WHERE unit_id = ? AND nama = ? AND status = 'Aktif'", [$unitId, $nama]);
-                if ($namaCheck) {
-                    $skipped++;
-                    $errors[] = "Nama santri '{$nama}' sudah terdaftar aktif di unit ini (NIS: {$namaCheck['nis']}).";
-                    continue;
-                }
-                $gender = in_array(strtoupper($s['gender'] ?? 'L'), ['L', 'P'], true) ? strtoupper($s['gender']) : 'L';
-                $birthplace = trim($s['birthplace'] ?? '');
-                $birthdate = !empty($s['birthdate']) ? $s['birthdate'] : null;
-                $noKk = !empty($s['no_kk']) ? trim($s['no_kk']) : ('KK-' . $nis);
-                $fatherName = trim($s['father_name'] ?? '');
-                $parentPhone = trim($s['parent_phone'] ?? '');
-                $parentEmail = trim($s['parent_email'] ?? '');
-                $classId = !empty($s['class_id']) ? (int)$s['class_id'] : null;
-
-                // 1. Akun login orang tua
-                $parentUser = Database::fetch("SELECT id, email FROM users WHERE username = ?", [$noKk]);
-                if (!$parentUser) {
-                    $pHash = password_hash('password123', PASSWORD_DEFAULT);
-                    $pName = !empty($fatherName) ? $fatherName : ('Orang Tua ' . $nama);
-                    Database::execute(
-                        "INSERT INTO users (username, password_hash, full_name, email, phone, unit_id, is_active, force_change_password)
-                         VALUES (?, ?, ?, ?, ?, ?, 1, 0)",
-                        [$noKk, $pHash, $pName, $parentEmail ?: null, $parentPhone ?: null, $unitId]
-                    );
-                    $parentUserId = (int)Database::lastInsertId();
-                    Database::execute("INSERT IGNORE INTO user_roles (user_id, role_id, is_primary) VALUES (?, ?, 1)", [$parentUserId, $parentRoleId]);
                 } else {
-                    $parentUserId = (int)$parentUser['id'];
-                    $updateUserSql = "UPDATE users SET ";
-                    $updateUserParams = [];
-                    $updates = [];
-                    if (!empty($parentPhone)) {
-                        $updates[] = "phone = COALESCE(NULLIF(phone, ''), ?)";
-                        $updateUserParams[] = $parentPhone;
-                    }
-                    if (!empty($parentEmail)) {
-                        $updates[] = "email = COALESCE(NULLIF(email, ''), ?)";
-                        $updateUserParams[] = $parentEmail;
-                    }
-                    if (!empty($updates)) {
-                        $updateUserSql .= implode(', ', $updates) . " WHERE id = ?";
-                        $updateUserParams[] = $parentUserId;
-                        Database::execute($updateUserSql, $updateUserParams);
-                    }
+                    $gender = in_array(strtoupper((string)($s['gender'] ?? 'L')), ['L', 'P'], true) ? strtoupper((string)$s['gender']) : 'L';
+                    $birthdate = !empty($s['birthdate']) ? trim((string)$s['birthdate']) : null;
+                    Database::execute(
+                        "INSERT INTO students (
+                            unit_id, parent_user_id, nama, nis, nisn, nik, gender, birthplace, birthdate, birth_certificate_no,
+                            address, rt, rw, dusun, kelurahan, kecamatan, kode_pos, parent_phone, parent_email,
+                            father_name, father_birth_year, father_education, father_nik,
+                            mother_name, mother_birth_year, mother_education, mother_nik, no_kk, status
+                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Aktif')",
+                        [
+                            $unitId, $parentUserId, $nama, $nis,
+                            trim((string)($s['nisn'] ?? '')) ?: null,
+                            trim((string)($s['nik'] ?? '')) ?: null,
+                            $gender,
+                            trim((string)($s['birthplace'] ?? '')) ?: null,
+                            $birthdate,
+                            trim((string)($s['birth_certificate_no'] ?? '')) ?: null,
+                            trim((string)($s['address'] ?? '')) ?: null,
+                            trim((string)($s['rt'] ?? '')) ?: null,
+                            trim((string)($s['rw'] ?? '')) ?: null,
+                            trim((string)($s['dusun'] ?? '')) ?: null,
+                            trim((string)($s['kelurahan'] ?? '')) ?: null,
+                            trim((string)($s['kecamatan'] ?? '')) ?: null,
+                            trim((string)($s['kode_pos'] ?? '')) ?: null,
+                            trim((string)($s['parent_phone'] ?? '')) ?: null,
+                            trim((string)($s['parent_email'] ?? '')) ?: null,
+                            trim((string)($s['father_name'] ?? '')) ?: null,
+                            trim((string)($s['father_birth_year'] ?? '')) ?: null,
+                            trim((string)($s['father_education'] ?? '')) ?: null,
+                            trim((string)($s['father_nik'] ?? '')) ?: null,
+                            trim((string)($s['mother_name'] ?? '')) ?: null,
+                            trim((string)($s['mother_birth_year'] ?? '')) ?: null,
+                            trim((string)($s['mother_education'] ?? '')) ?: null,
+                            trim((string)($s['mother_nik'] ?? '')) ?: null,
+                            $noKk
+                        ]
+                    );
+                    $studentId = (int)Database::lastInsertId();
+                    $imported++;
                 }
 
-                // 2. Data Siswa
-                Database::execute(
-                    "INSERT INTO students (unit_id, parent_user_id, nis, nisn, nik, no_kk, nama, gender, birthplace, birthdate, father_name, parent_phone, parent_email, status)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Aktif')",
-                    [$unitId, $parentUserId, $nis, $nisn ?: null, $nik ?: null, $noKk, $nama, $gender, $birthplace ?: null, $birthdate, $fatherName ?: null, $parentPhone ?: null, $parentEmail ?: null]
-                );
-                $newStudentId = (int)Database::lastInsertId();
-
-                // 3. Penempatan Kelas
-                if ($classId > 0) {
+                // Penempatan kelas resmi sistem atau Tanpa Rombel
+                if ($targetClassId !== null) {
                     Database::execute(
                         "INSERT INTO class_students (class_id, student_id, academic_year_id, status)
                          VALUES (?, ?, ?, 'Aktif')
-                         ON DUPLICATE KEY UPDATE class_id = VALUES(class_id)",
-                        [$classId, $newStudentId, $taId]
+                         ON DUPLICATE KEY UPDATE class_id = VALUES(class_id), status = 'Aktif'",
+                        [$targetClassId, $studentId, $taId]
                     );
+                } elseif ($classChoice === '__NONE__') {
+                    Database::execute("DELETE FROM class_students WHERE student_id = ? AND academic_year_id = ?", [$studentId, $taId]);
                 }
-
-                AuditLog::log('IMPORT_STUDENT', 'students', $newStudentId, null, [
-                    'nis' => $nis, 'no_kk' => $noKk, 'unit_id' => $unitId
-                ]);
-
-                $imported++;
             }
+
+            // Seragamkan seluruh siswa di DB yang berbagi No. KK yang baru diselesaikan konfliknya
+            foreach ($kkResolutions as $kkKey => $resData) {
+                $kkKey = trim((string)$kkKey);
+                if ($kkKey === '') continue;
+                $resFather = trim((string)($resData['father_name'] ?? ''));
+                $resMother = trim((string)($resData['mother_name'] ?? ''));
+                if ($resFather !== '') {
+                    Database::execute("UPDATE students SET father_name = ? WHERE unit_id = ? AND no_kk = ?", [$resFather, $unitId, $kkKey]);
+                    Database::execute("UPDATE users SET full_name = ? WHERE username = ?", [$resFather, $kkKey]);
+                }
+                if ($resMother !== '') {
+                    Database::execute("UPDATE students SET mother_name = ? WHERE unit_id = ? AND no_kk = ?", [$resMother, $unitId, $kkKey]);
+                }
+            }
+
+            AuditLog::log('IMPORT_STUDENTS_DAPODIK', 'students', $unitId, null, [
+                'imported'       => $imported,
+                'updated'        => $updated,
+                'skipped'        => $skipped,
+                'kk_resolutions' => count($kkResolutions)
+            ]);
 
             Database::commit();
         } catch (\Throwable $e) {
@@ -3938,7 +3980,6 @@ class MasterController extends Controller {
         $parts = [];
         if ($imported > 0) $parts[] = "{$imported} santri baru ditambahkan";
         if ($updated > 0) $parts[] = "{$updated} data santri lama diperbarui";
-        if ($parentSynced > 0) $parts[] = "{$parentSynced} akun orang tua disinkronkan";
         $msg = !empty($parts)
             ? "Alhamdulillah, " . implode(', ', $parts) . "."
             : "Tidak ada perubahan data santri yang disimpan.";
@@ -3948,13 +3989,171 @@ class MasterController extends Controller {
 
         $this->setFlash('success', $msg);
         echo json_encode([
-            'success'       => true,
-            'message'       => $msg,
-            'imported'      => $imported,
-            'updated'       => $updated,
-            'parent_synced' => $parentSynced,
-            'skipped'       => $skipped,
-            'errors'        => $errors
+            'success'  => true,
+            'message'  => $msg,
+            'imported' => $imported,
+            'updated'  => $updated,
+            'skipped'  => $skipped,
+            'errors'   => $errors
+        ], JSON_UNESCAPED_UNICODE);
+    }
+
+    // --- LEMBAR PROFIL LENGKAP SISWA + HISTORI NILAI + GRAFIK PERFORMA RADAR DINAMIS ---
+    public function studentProfile(string $id): void {
+        $this->ensureStudentDapodikSchema();
+        $this->requireRole([
+            'operator_yayasan', 'operator_sekolah', 'kepala_sekolah', 'waka_kurikulum',
+            'guru', 'guru_mapel', 'guru_tk', 'guru_mapel_kbtk', 'deputi_pendidikan',
+            'direktur_pendidikan', 'tu'
+        ]);
+
+        $studentId = (int)$id;
+        $student = Database::fetch(
+            "SELECT s.*, u.name as unit_name, u.code as unit_code,
+                    (SELECT c.name FROM class_students cs JOIN classes c ON cs.class_id = c.id
+                     WHERE cs.student_id = s.id AND cs.status = 'Aktif' ORDER BY cs.id DESC LIMIT 1) as current_class_name
+             FROM students s
+             JOIN units u ON s.unit_id = u.id
+             WHERE s.id = ?",
+            [$studentId]
+        );
+        if (!$student) {
+            $this->setFlash('danger', 'Data siswa tidak ditemukan.');
+            $this->redirect(Auth::baseUrl() . '/students');
+            return;
+        }
+
+        $activeRole = Auth::activeRoleName();
+        $yayasanRoles = ['operator_yayasan', 'deputi_pendidikan', 'direktur_pendidikan'];
+        if (!in_array($activeRole, $yayasanRoles, true) && (int)$student['unit_id'] !== (int)Auth::unitId()) {
+            AuditLog::log('IDOR_STUDENT_PROFILE_BLOCKED', 'students', $studentId);
+            $this->setFlash('danger', 'Akses ditolak: Anda hanya dapat melihat profil siswa di unit sekolah Anda.');
+            $this->redirect(Auth::baseUrl() . '/students');
+            return;
+        }
+
+        $academicYears = Database::fetchAll("SELECT * FROM academic_years ORDER BY id DESC");
+        $selectedTaId = (int)($_GET['academic_year_id'] ?? Auth::academicYearId());
+        $selectedSemester = $_GET['semester'] ?? 'all';
+        if (!in_array($selectedSemester, ['all', '1', '2'], true)) {
+            $selectedSemester = 'all';
+        }
+
+        $monthFilterSql = '';
+        if ($selectedSemester === '1') {
+            $monthFilterSql = " AND sg.month_num IN (7,8,9,10,11,12)";
+        } elseif ($selectedSemester === '2') {
+            $monthFilterSql = " AND sg.month_num IN (1,2,3,4,5,6)";
+        }
+
+        $gradeRows = Database::fetchAll(
+            "SELECT sg.subject_id, sg.month_num, sg.score, sg.kkm,
+                    sub.name as subject_name, sub.code as subject_code, sub.type as subject_type
+             FROM student_grades sg
+             JOIN subjects sub ON sg.subject_id = sub.id
+             WHERE sg.student_id = ? AND sg.academic_year_id = ? {$monthFilterSql}
+             ORDER BY sub.name ASC, sg.month_num ASC",
+            [$studentId, $selectedTaId]
+        );
+
+        $subjectStats = [];
+        foreach ($gradeRows as $gr) {
+            $sid = (int)$gr['subject_id'];
+            if (!isset($subjectStats[$sid])) {
+                $subjectStats[$sid] = [
+                    'subject_id'     => $sid,
+                    'subject_name'   => $gr['subject_name'],
+                    'subject_code'   => $gr['subject_code'],
+                    'subject_type'   => $gr['subject_type'],
+                    'scores'         => [],
+                    'kkm_sum'        => 0.0,
+                    'monthly_scores' => [],
+                ];
+            }
+            $scoreVal = (float)$gr['score'];
+            $kkmVal = (float)($gr['kkm'] ?: 75);
+            $subjectStats[$sid]['scores'][] = $scoreVal;
+            $subjectStats[$sid]['kkm_sum'] += $kkmVal;
+            $subjectStats[$sid]['monthly_scores'][(int)$gr['month_num']] = $scoreVal;
+        }
+
+        $radarLabels = [];
+        $radarScores = [];
+        $radarKkms = [];
+        $overallSum = 0.0;
+        $kkmPassedCount = 0;
+
+        foreach ($subjectStats as &$ss) {
+            $cnt = count($ss['scores']);
+            $avg = $cnt > 0 ? round(array_sum($ss['scores']) / $cnt, 1) : 0.0;
+            $kkmAvg = $cnt > 0 ? round($ss['kkm_sum'] / $cnt, 1) : 75.0;
+            $ss['avg_score'] = $avg;
+            $ss['avg_kkm'] = $kkmAvg;
+            $ss['min_score'] = $cnt > 0 ? min($ss['scores']) : 0.0;
+            $ss['max_score'] = $cnt > 0 ? max($ss['scores']) : 0.0;
+            $ss['passed_kkm'] = ($avg >= $kkmAvg);
+            $ss['predikat'] = ($avg >= 90) ? 'A' : (($avg >= 80) ? 'B' : (($avg >= $kkmAvg) ? 'C' : 'D'));
+
+            $radarLabels[] = $ss['subject_name'];
+            $radarScores[] = $avg;
+            $radarKkms[] = $kkmAvg;
+            $overallSum += $avg;
+            if ($ss['passed_kkm']) {
+                $kkmPassedCount++;
+            }
+        }
+        unset($ss);
+
+        $subjectCount = count($subjectStats);
+        $overallAvg = $subjectCount > 0 ? round($overallSum / $subjectCount, 1) : 0.0;
+        $kkmPassRate = $subjectCount > 0 ? round(($kkmPassedCount / $subjectCount) * 100, 0) : 0;
+
+        $attSummary = Database::fetch(
+            "SELECT COALESCE(SUM(hadir), 0) as hadir, COALESCE(SUM(sakit), 0) as sakit,
+                    COALESCE(SUM(izin), 0) as izin, COALESCE(SUM(COALESCE(alpha, alfa, 0)), 0) as alpha,
+                    COALESCE(AVG(attendance_pct), 0) as avg_pct
+             FROM student_attendance
+             WHERE student_id = ? AND academic_year_id = ?",
+            [$studentId, $selectedTaId]
+        );
+
+        $tahfidzSummary = Database::fetch(
+            "SELECT COUNT(*) as total_setoran, COALESCE(SUM(lines_count), 0) as total_lines,
+                    COALESCE(AVG(NULLIF(tahfidz_score, 0)), 0) as avg_tahfidz,
+                    COALESCE(AVG(NULLIF(tahsin_score, 0)), 0) as avg_tahsin
+             FROM tahfidz_setoran_siswa
+             WHERE student_id = ? AND academic_year_id = ?",
+            [$studentId, $selectedTaId]
+        );
+
+        $siblings = [];
+        $noKk = trim((string)($student['no_kk'] ?? ''));
+        if ($noKk !== '' && !str_starts_with($noKk, 'KK-')) {
+            $siblings = Database::fetchAll(
+                "SELECT s.id, s.nama, s.nis, u.name as unit_name
+                 FROM students s
+                 JOIN units u ON s.unit_id = u.id
+                 WHERE s.no_kk = ? AND s.id != ?
+                 ORDER BY s.nama ASC",
+                [$noKk, $studentId]
+            );
+        }
+
+        $this->view('master/student_profile', [
+            'pageTitle'        => 'Profil Siswa — ' . $student['nama'],
+            'student'          => $student,
+            'academicYears'    => $academicYears,
+            'selectedTaId'     => $selectedTaId,
+            'selectedSemester' => $selectedSemester,
+            'subjectStats'     => array_values($subjectStats),
+            'radarLabels'      => $radarLabels,
+            'radarScores'      => $radarScores,
+            'radarKkms'        => $radarKkms,
+            'overallAvg'       => $overallAvg,
+            'kkmPassRate'      => $kkmPassRate,
+            'attSummary'       => $attSummary,
+            'tahfidzSummary'   => $tahfidzSummary,
+            'siblings'         => $siblings
         ]);
     }
 

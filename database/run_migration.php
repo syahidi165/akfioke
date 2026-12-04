@@ -299,4 +299,12 @@ try {
     echo "[SKIP] Migrasi Galeri Foto PO: " . $e->getMessage() . "\n";
 }
 
+// 20. Migrasi 13 Kolom Tambahan Format Resmi Dapodik pada Tabel students
+try {
+    require_once __DIR__ . '/migrate_students_dapodik_columns.php';
+    echo "[OK] Migrasi kolom Dapodik pada tabel students selesai.\n";
+} catch (\Throwable $e) {
+    echo "[SKIP] Migrasi kolom Dapodik students: " . $e->getMessage() . "\n";
+}
+
 echo "=== MIGRASI SELESAI DENGAN SUKSES! ===\n";

@@ -90,7 +90,8 @@ $canEdit = Auth::hasAnyRole(['operator_sekolah', 'operator_yayasan']);
         </div>
 
         <!-- Tabel Baris Data Terverifikasi (Scrollable) -->
-        <div class="table-responsive" style="flex: 1; overflow-y: auto; max-height: 55vh; padding: 0;">
+        <div id="verifyKkConflictsBox" style="display: none; padding: 12px 24px; background: #fff7ed; border-bottom: 1px solid #fed7aa; max-height: 22vh; overflow-y: auto; flex-shrink: 0;"></div>
+        <div class="table-responsive" style="flex: 1; overflow-y: auto; max-height: 50vh; padding: 0;">
             <table class="table" style="margin-bottom: 0; font-size: 12px; width: 100%; border-collapse: collapse;">
                 <thead style="position: sticky; top: 0; background: #f1f5f9; z-index: 2; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
                     <tr>
@@ -230,7 +231,9 @@ $canEdit = Auth::hasAnyRole(['operator_sekolah', 'operator_yayasan']);
                                     <div style="font-size: 11px; color: var(--text-muted);">NISN: <?= SecurityHelper::escape($s['nisn'] ?: '-') ?></div>
                                 </td>
                                 <td>
-                                    <strong><?= SecurityHelper::escape($s['nama']) ?></strong> (<?= $s['gender'] ?>)
+                                    <a href="<?= $baseUrl ?>/students/profile/<?= (int)$s['id'] ?>" style="font-weight: 700; color: #0f766e; text-decoration: none;" title="Lihat Profil &amp; Grafik Performa Siswa">
+                                        <?= SecurityHelper::escape($s['nama']) ?>
+                                    </a> (<?= $s['gender'] ?>)
                                     <div style="font-size: 11px; color: var(--text-muted);">NIK: <?= SecurityHelper::maskNik($s['nik'], $canEdit) ?></div>
                                 </td>
                                 <td>
@@ -251,6 +254,9 @@ $canEdit = Auth::hasAnyRole(['operator_sekolah', 'operator_yayasan']);
                                 <td><?= SecurityHelper::escape($s['parent_phone'] ?: '-') ?></td>
                                 <td>
                                     <div style="display: flex; gap: 4px;">
+                                        <a href="<?= $baseUrl ?>/students/profile/<?= (int)$s['id'] ?>" class="btn btn-outline btn-sm" style="border-color: #0f766e; color: #0f766e;" title="Profil &amp; Grafik Performa Siswa">
+                                            <i class="fa-solid fa-chart-radar"></i><i class="fa-solid fa-id-badge"></i>
+                                        </a>
                                         <a href="<?= $baseUrl ?>/students/print-parent-card/<?= $s['id'] ?>" class="btn btn-outline btn-sm" target="_blank" title="Cetak Kartu Akun Ortu">
                                             <i class="fa-solid fa-id-card"></i>
                                         </a>
@@ -635,8 +641,35 @@ function handleVerifyImport(event, formElement) {
             return;
         }
 
-        verifiedRows = data.rows || [];
-        window.verifyUnchangedCount = parseInt(data.unchanged_count || 0, 10) || 0;
+        verifiedRows = (data.rows || []).map((r, idx) => {
+            const d = r.data || {};
+            return {
+                temp_id: r.row_num || (idx + 1),
+                row_num: r.row_num || (idx + 1),
+                selected: !(r.nis_missing || (r.class_status === 'needs_selection') || Object.keys(r.corrupted_fields || {}).length > 0),
+                action_type: r.action_type || 'insert',
+                matched_student_id: r.matched_student_id || null,
+                nis_missing: !!r.nis_missing,
+                nis_duplicate_in_file: !!r.nis_duplicate_in_file,
+                corrupted_fields: r.corrupted_fields || {},
+                rombel_excel: r.rombel_excel || '',
+                class_status: r.class_status || 'matched',
+                class_choice: r.class_choice || '',
+                current_class_name: r.current_class_name || '',
+                diffs: r.diffs || [],
+                data: d
+            };
+        });
+        window.verifySystemClasses = data.classes || [];
+        window.verifyKkConflicts = data.kk_conflicts || [];
+        window.verifyKkResolutions = {};
+        window.verifyKkConflicts.forEach(c => {
+            window.verifyKkResolutions[c.no_kk] = {
+                father_name: (c.father_options && c.father_options[0]) || '',
+                mother_name: (c.mother_options && c.mother_options[0]) || ''
+            };
+        });
+        window.verifyUnchangedCount = 0;
         if (data.unit_id) {
             verifyUnitId = data.unit_id;
         }
@@ -646,6 +679,7 @@ function handleVerifyImport(event, formElement) {
 
         openVerifyModal();
         currentVerifyFilter = 'all';
+        renderVerifyKkConflicts();
         renderVerifyTable();
     })
     .catch(err => {
@@ -664,21 +698,109 @@ function filterVerifyRows(type) {
     renderVerifyTable();
 }
 
+function computeRowValidity(row) {
+    const d = row.data || {};
+    const nis = (d.nis || '').trim();
+    const errs = [];
+    if (!nis) errs.push('NIS wajib diisi (tidak bisa masuk sebelum ada NIS)');
+    if (row.nis_duplicate_in_file) errs.push('NIS duplikat di dalam file Excel');
+    if (!row.class_choice) errs.push('Wajib pilih kelas sistem atau Tanpa Rombel');
+    if (row.corrupted_fields) {
+        Object.keys(row.corrupted_fields).forEach(fk => {
+            const val = (d[fk] || '').trim();
+            if (/e\+/i.test(val) || (val !== '' && !/^\d{16}$/.test(val))) {
+                errs.push(row.corrupted_fields[fk]);
+            }
+        });
+    }
+    row.is_valid = (errs.length === 0);
+    row.errors = errs;
+    return row;
+}
+
+function renderVerifyKkConflicts() {
+    const box = document.getElementById('verifyKkConflictsBox');
+    if (!box) return;
+    const list = window.verifyKkConflicts || [];
+    if (list.length === 0) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+    }
+    box.style.display = 'block';
+    box.innerHTML = `<div style="font-weight:800; color:#9a3412; font-size:12.5px; margin-bottom:8px;">
+        <i class="fa-solid fa-people-roof me-1"></i> Ditemukan ${list.length} No. KK Sama dengan Nama Orang Tua Berbeda — Pilih Nama yang Benar:
+    </div>` + list.map((c, idx) => {
+        const res = window.verifyKkResolutions[c.no_kk] || {};
+        const fOpts = (c.father_options || []).map(opt =>
+            `<option value="${escapeHtml(opt)}" ${res.father_name === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`
+        ).join('');
+        const mOpts = (c.mother_options || []).map(opt =>
+            `<option value="${escapeHtml(opt)}" ${res.mother_name === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`
+        ).join('');
+        const kids = (c.students || []).map(st => `${escapeHtml(st.nama)} (${escapeHtml(st.nis || 'NIS?')})`).join(', ');
+        return `<div style="background:#fff; border:1px solid #fed7aa; border-radius:8px; padding:8px 12px; margin-bottom:6px; font-size:12px;">
+            <div style="margin-bottom:6px;"><strong>No. KK: <code>${escapeHtml(c.no_kk)}</code></strong> &bull; Anak: ${kids}</div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                <div>
+                    <label style="font-size:11px; font-weight:700; color:#475569;">Nama Ayah yang Benar:</label>
+                    <select class="form-control" style="font-size:11.5px; padding:4px 6px;" onchange="window.verifyKkResolutions['${escapeHtml(c.no_kk)}'].father_name = this.value;">
+                        ${fOpts || '<option value="">(Tidak ada)</option>'}
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:700; color:#475569;">Nama Ibu yang Benar:</label>
+                    <select class="form-control" style="font-size:11.5px; padding:4px 6px;" onchange="window.verifyKkResolutions['${escapeHtml(c.no_kk)}'].mother_name = this.value;">
+                        ${mOpts || '<option value="">(Tidak ada)</option>'}
+                    </select>
+                </div>
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function updateVerifyRowField(tempId, field, value) {
+    const row = verifiedRows.find(r => r.temp_id === tempId);
+    if (!row) return;
+    if (!row.data) row.data = {};
+    row.data[field] = value;
+    if (field === 'nis' && value.trim() !== '') {
+        row.nis_missing = false;
+    }
+    computeRowValidity(row);
+    if (row.is_valid) row.selected = true;
+    renderVerifyTable();
+}
+
+function updateVerifyRowClass(tempId, classChoice) {
+    const row = verifiedRows.find(r => r.temp_id === tempId);
+    if (!row) return;
+    row.class_choice = classChoice;
+    computeRowValidity(row);
+    if (row.is_valid) row.selected = true;
+    renderVerifyTable();
+}
+
+function toggleVerifyRowSelect(tempId, checked) {
+    const row = verifiedRows.find(r => r.temp_id === tempId);
+    if (!row) return;
+    row.selected = checked;
+    renderVerifyTable();
+}
+
 function renderVerifyTable() {
+    verifiedRows.forEach(r => computeRowValidity(r));
     const total = verifiedRows.length;
-    const validRows = verifiedRows.filter(r => r.is_valid);
+    const validRows = verifiedRows.filter(r => r.is_valid && r.selected);
     const newRows = validRows.filter(r => (r.action_type || 'insert') === 'insert');
     const updateRows = validRows.filter(r => r.action_type === 'update');
     const validCount = validRows.length;
-    const invalidCount = total - validCount;
+    const invalidCount = verifiedRows.filter(r => !r.is_valid).length;
     const unchangedCount = window.verifyUnchangedCount || 0;
 
-    // Update Counter Badges
     const elTotal = document.getElementById('vTotalCount');
     const elNew = document.getElementById('vNewCount');
     const elUpdate = document.getElementById('vUpdateCount');
-    const elUnchangedBox = document.getElementById('vUnchangedBox');
-    const elUnchanged = document.getElementById('vUnchangedCount');
     const elInvalid = document.getElementById('vInvalidCount');
     const elCommit = document.getElementById('btnCommitCount');
     const btnCommit = document.getElementById('btnCommitImport');
@@ -688,155 +810,109 @@ function renderVerifyTable() {
     if (elTotal) elTotal.innerText = total;
     if (elNew) elNew.innerText = newRows.length;
     if (elUpdate) elUpdate.innerText = updateRows.length;
-    if (elUnchangedBox && elUnchanged) {
-        elUnchangedBox.style.display = unchangedCount > 0 ? 'block' : 'none';
-        elUnchanged.innerText = unchangedCount;
-    }
     if (elInvalid) elInvalid.innerText = invalidCount;
     if (elCommit) elCommit.innerText = newRows.length + ' Baru, ' + updateRows.length + ' Update';
-
-    if (badgeInvalidBox) {
-        badgeInvalidBox.style.display = invalidCount > 0 ? 'block' : 'none';
-    }
-
-    if (btnDropInvalid) {
-        btnDropInvalid.style.display = invalidCount > 0 ? 'inline-flex' : 'none';
-    }
-
+    if (badgeInvalidBox) badgeInvalidBox.style.display = invalidCount > 0 ? 'block' : 'none';
+    if (btnDropInvalid) btnDropInvalid.style.display = invalidCount > 0 ? 'inline-flex' : 'none';
     if (btnCommit) {
         btnCommit.disabled = (validCount === 0);
-        if (validCount === 0) {
-            btnCommit.style.opacity = '0.5';
-            btnCommit.style.cursor = 'not-allowed';
-        } else {
-            btnCommit.style.opacity = '1';
-            btnCommit.style.cursor = 'pointer';
-        }
-    }
-
-    // Toggle filter buttons UI
-    const btnAll = document.getElementById('btnFilterAll');
-    const btnNew = document.getElementById('btnFilterNew');
-    const btnUpd = document.getElementById('btnFilterUpdate');
-    const btnInv = document.getElementById('btnFilterInvalid');
-    if (btnAll && btnNew && btnUpd && btnInv) {
-        btnAll.style.background = currentVerifyFilter === 'all' ? '#0284c7' : '#fff';
-        btnAll.style.color = currentVerifyFilter === 'all' ? '#fff' : '#475569';
-        btnNew.style.background = currentVerifyFilter === 'new' ? '#10b981' : '#fff';
-        btnNew.style.color = currentVerifyFilter === 'new' ? '#fff' : '#475569';
-        btnUpd.style.background = currentVerifyFilter === 'update' ? '#d97706' : '#fff';
-        btnUpd.style.color = currentVerifyFilter === 'update' ? '#fff' : '#475569';
-        btnInv.style.background = currentVerifyFilter === 'invalid' ? '#ef4444' : '#fff';
-        btnInv.style.color = currentVerifyFilter === 'invalid' ? '#fff' : '#475569';
+        btnCommit.style.opacity = (validCount === 0) ? '0.5' : '1';
     }
 
     const tbody = document.getElementById('verifyTableBody');
     if (!tbody) return;
 
-    // Filter list for display
     let displayRows = verifiedRows;
-    if (currentVerifyFilter === 'new') {
-        displayRows = verifiedRows.filter(r => r.is_valid && (r.action_type || 'insert') === 'insert');
-    } else if (currentVerifyFilter === 'update') {
-        displayRows = verifiedRows.filter(r => r.is_valid && r.action_type === 'update');
-    } else if (currentVerifyFilter === 'invalid') {
-        displayRows = verifiedRows.filter(r => !r.is_valid);
-    }
+    if (currentVerifyFilter === 'new') displayRows = verifiedRows.filter(r => r.is_valid && r.action_type === 'insert');
+    else if (currentVerifyFilter === 'update') displayRows = verifiedRows.filter(r => r.is_valid && r.action_type === 'update');
+    else if (currentVerifyFilter === 'invalid') displayRows = verifiedRows.filter(r => !r.is_valid);
 
     if (displayRows.length === 0) {
-        if (total === 0) {
-            tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; padding: 32px 20px; color: #64748b;">
-                <i class="fa-solid fa-folder-open" style="font-size: 2rem; color: #cbd5e1; margin-bottom: 8px; display: block;"></i>
-                ${unchangedCount > 0 ? 'Seluruh baris identik dengan data lama (' + unchangedCount + ' santri sama persis, dilewati otomatis).' : 'Semua baris pratinjau telah dihapus. Silakan unggah berkas baru jika diperlukan.'}
-            </td></tr>`;
-        } else {
-            tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; padding: 24px 20px; color: #64748b;">
-                Tidak ada data santri untuk filter status ini.
-            </td></tr>`;
-        }
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:24px; color:#64748b;">Tidak ada baris untuk filter ini.</td></tr>`;
         return;
     }
 
+    const sysClasses = window.verifySystemClasses || [];
     let html = '';
     displayRows.forEach((row, index) => {
+        const d = row.data || {};
         const isUpdate = (row.action_type === 'update');
-        const bgRow = !row.is_valid
-            ? '#fff5f5'
-            : (isUpdate ? '#fffbeb' : (index % 2 === 0 ? '#ffffff' : '#fcfdfd'));
-        const borderRow = !row.is_valid
-            ? 'border-bottom: 1px solid #fed7d7;'
-            : (isUpdate ? 'border-bottom: 1px solid #fde68a;' : 'border-bottom: 1px solid #f1f5f9;');
+        const bgRow = !row.is_valid ? '#fff5f5' : (isUpdate ? '#fffbeb' : (index % 2 === 0 ? '#ffffff' : '#fcfdfd'));
 
-        const genderBadge = row.gender === 'P'
-            ? '<span class="badge" style="background: #fdf2f8; color: #db2777; border: 1px solid #fbcfe8;">Perempuan</span>'
-            : '<span class="badge" style="background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe;">Laki-laki</span>';
+        // Class dropdown (strictly system classes + Tanpa Rombel)
+        const classOpts = [
+            `<option value="">-- Wajib Pilih Kelas / Tanpa Rombel --</option>`,
+            `<option value="__NONE__" ${row.class_choice === '__NONE__' ? 'selected' : ''}>Tanpa Rombel (Belum Ditempatkan)</option>`,
+            ...sysClasses.map(c => `<option value="${c.id}" ${String(row.class_choice) === String(c.id) ? 'selected' : ''}>${escapeHtml(c.name)}</option>`)
+        ].join('');
+        const classNote = row.rombel_excel && !row.class_choice
+            ? `<div style="font-size:10.5px; color:#dc2626; margin-top:3px;">Excel "${escapeHtml(row.rombel_excel)}" tdk ada di sistem</div>`
+            : (row.current_class_name ? `<div style="font-size:10.5px; color:#64748b; margin-top:2px;">Kelas skrg: ${escapeHtml(row.current_class_name)}</div>` : '');
 
-        const classBadge = row.class_name
-            ? `<span class="badge" style="background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; font-weight: 600;"><i class="fa-solid fa-school" style="margin-right: 4px;"></i>${escapeHtml(row.class_name)}</span>`
-            : '<span class="badge" style="background: #f1f5f9; color: #64748b;">Belum Masuk Kelas</span>';
-
-        let statusCell = '';
-        if (row.is_valid) {
-            if (isUpdate) {
-                const diffList = (row.changes || []).map(ch =>
-                    `<li><strong>${escapeHtml(ch.label)}:</strong> <del style="color:#94a3b8;">${escapeHtml(ch.old)}</del> &rarr; <strong style="color:#92400e;">${escapeHtml(ch.new)}</strong></li>`
-                ).join('');
-                statusCell = `<div>
-                    <span class="badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; padding: 3px 8px; margin-bottom: 4px; display: inline-block; font-weight: 700;">
-                        <i class="fa-solid fa-pen-to-square"></i> Update Data Lama (${escapeHtml(row.match_via || 'Cocok')})
-                    </span>
-                    <ul style="margin: 0; padding-left: 14px; text-align: left; font-size: 11px; color: #78350f; line-height: 1.4;">
-                        ${diffList}
-                    </ul>
-                </div>`;
-            } else {
-                statusCell = `<span class="badge" style="background: #dcfce7; color: #15803d; border: 1px solid #86efac; padding: 4px 10px; font-weight: 600;">
-                    <i class="fa-solid fa-user-plus"></i> Siswa Baru
-                </span>`;
-            }
-        } else {
-            const errList = (row.errors || []).map(err => `<li>${escapeHtml(err)}</li>`).join('');
-            statusCell = `<div>
-                <span class="badge" style="background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; padding: 3px 8px; margin-bottom: 4px; display: inline-block; font-weight: 700;">
-                    <i class="fa-solid fa-triangle-exclamation"></i> Tidak Sesuai
-                </span>
-                <ul style="margin: 0; padding-left: 14px; text-align: left; font-size: 11px; color: #dc2626; line-height: 1.35;">
-                    ${errList}
-                </ul>
+        // Corrupted long-number inline editors
+        let corruptHtml = '';
+        Object.keys(row.corrupted_fields || {}).forEach(fk => {
+            corruptHtml += `<div style="margin-top:4px; background:#fee2e2; padding:4px 6px; border-radius:4px;">
+                <div style="font-size:10px; color:#991b1b; font-weight:700;">${escapeHtml(row.corrupted_fields[fk])}</div>
+                <input type="text" class="form-control" value="${escapeHtml(d[fk] || '')}" placeholder="Ketik 16 digit ${fk}..." style="font-size:11px; padding:2px 6px; margin-top:2px;" onchange="updateVerifyRowField(${row.temp_id}, '${fk}', this.value)">
             </div>`;
+        });
+
+        // Diffs resolver for update rows
+        let diffHtml = '';
+        if (isUpdate && (row.diffs || []).length > 0) {
+            diffHtml = `<div style="text-align:left; font-size:11px;">` + row.diffs.map(df => {
+                const curVal = d[df.field] || '';
+                return `<div style="background:#fff; border:1px solid #fde68a; border-radius:4px; padding:4px 6px; margin-bottom:4px;">
+                    <strong>${escapeHtml(df.label)}:</strong>
+                    <div style="color:#64748b;">Lama: <code>${escapeHtml(df.old || '(kosong)')}</code> | Baru: <code>${escapeHtml(df.new)}</code></div>
+                    <div style="display:flex; gap:4px; margin-top:3px; align-items:center;">
+                        <button type="button" class="btn btn-sm btn-outline" style="padding:1px 5px; font-size:10px;" onclick="updateVerifyRowField(${row.temp_id}, '${df.field}', '${escapeHtml(df.old)}')">Pakai Lama</button>
+                        <button type="button" class="btn btn-sm btn-outline" style="padding:1px 5px; font-size:10px;" onclick="updateVerifyRowField(${row.temp_id}, '${df.field}', '${escapeHtml(df.new)}')">Pakai Baru</button>
+                        <input type="text" value="${escapeHtml(curVal)}" style="flex:1; font-size:10.5px; padding:1px 4px; border:1px solid #cbd5e1; border-radius:3px;" onchange="updateVerifyRowField(${row.temp_id}, '${df.field}', this.value)">
+                    </div>
+                </div>`;
+            }).join('') + `</div>`;
+        } else if (!row.is_valid) {
+            diffHtml = `<ul style="margin:0; padding-left:14px; text-align:left; font-size:11px; color:#dc2626;">${(row.errors || []).map(e => `<li>${escapeHtml(e)}</li>`).join('')}</ul>`;
+        } else {
+            diffHtml = `<span class="badge badge-success" style="font-size:11px;">Siap Simpan (Baru)</span>`;
         }
 
-        html += `<tr style="${bgRow} ${borderRow}">
-            <td style="text-align: center; color: #64748b; font-weight: 600;">${index + 1}</td>
-            <td>
-                <div style="font-weight: 700; color: #0f172a; font-size: 12.5px;">${escapeHtml(row.nama)}</div>
-                <div style="font-size: 11px; color: #64748b; margin-top: 2px;">
-                    NIS: <code style="background: #f1f5f9; padding: 1px 4px; border-radius: 4px; color: #0284c7;">${escapeHtml(row.nis)}</code>
-                    ${row.nisn ? ` | NISN: <code>${escapeHtml(row.nisn)}</code>` : ''}
+        html += `<tr style="background:${bgRow}; border-bottom:1px solid #e2e8f0;">
+            <td style="text-align:center; padding:8px;">
+                <input type="checkbox" ${row.selected && row.is_valid ? 'checked' : ''} ${!row.is_valid ? 'disabled' : ''} onchange="toggleVerifyRowSelect(${row.temp_id}, this.checked)">
+                <div style="font-size:10px; color:#64748b;">#${index + 1}</div>
+            </td>
+            <td style="padding:8px;">
+                <div style="font-weight:700; color:#0f172a;">${escapeHtml(d.nama || '-')}</div>
+                <div style="margin-top:4px;">
+                    <label style="font-size:10px; font-weight:700; color:${d.nis ? '#0284c7' : '#dc2626'};">NIS (Wajib):</label>
+                    <input type="text" class="form-control" value="${escapeHtml(d.nis || '')}" placeholder="Isi NIS..." style="font-size:11px; padding:2px 6px; border-color:${d.nis ? '#cbd5e1' : '#ef4444'};" onchange="updateVerifyRowField(${row.temp_id}, 'nis', this.value)">
                 </div>
-                ${row.nik ? `<div style="font-size: 10.5px; color: #94a3b8;">NIK: ${escapeHtml(row.nik)}</div>` : ''}
+                ${corruptHtml}
             </td>
-            <td style="text-align: center;">${genderBadge}</td>
-            <td>
-                <div>${escapeHtml(row.birthplace || '-')}</div>
-                ${row.birthdate ? `<div style="font-size: 11px; color: #64748b;">${escapeHtml(row.birthdate)}</div>` : ''}
+            <td style="text-align:center; padding:8px;">${escapeHtml(d.gender || 'L')}</td>
+            <td style="padding:8px; font-size:11px;">${escapeHtml(d.birthplace || '-')}<br>${escapeHtml(d.birthdate || '-')}</td>
+            <td style="padding:8px; font-size:11px;">
+                <div>Ayah: <strong>${escapeHtml(d.father_name || '-')}</strong></div>
+                <div>Ibu: <strong>${escapeHtml(d.mother_name || '-')}</strong></div>
+                <div>KK: <code>${escapeHtml(d.no_kk || '-')}</code></div>
             </td>
-            <td>
-                <div style="font-weight: 600; color: #334155;">${escapeHtml(row.father_name || 'Orang Tua / Wali')}</div>
-                ${row.no_kk ? `<div style="font-size: 11px; color: #64748b; margin-top: 2px;"><i class="fa-solid fa-address-card" title="No. KK (Username Ortu)" style="color: #64748b;"></i> KK: <code>${escapeHtml(row.no_kk)}</code></div>` : ''}
-                ${row.parent_phone ? `<div style="font-size: 11px; color: #166534;"><i class="fa-brands fa-whatsapp" style="color: #16a34a;"></i> ${escapeHtml(row.parent_phone)}</div>` : ''}
-                ${row.parent_email ? `<div style="font-size: 11px; color: #0284c7;"><i class="fa-solid fa-envelope"></i> ${escapeHtml(row.parent_email)}</div>` : ''}
+            <td style="padding:8px;">
+                <select class="form-control" style="font-size:11px; padding:4px 6px; border-color:${row.class_choice ? '#cbd5e1' : '#ef4444'};" onchange="updateVerifyRowClass(${row.temp_id}, this.value)">
+                    ${classOpts}
+                </select>
+                ${classNote}
             </td>
-            <td>${classBadge}</td>
-            <td style="text-align: center; vertical-align: middle;">${statusCell}</td>
-            <td style="text-align: center; vertical-align: middle;">
-                <button type="button" class="btn btn-sm btn-outline-danger" onclick="deletePreviewRow(${row.temp_id})" title="Hapus baris ini dari pratinjau" style="padding: 4px 10px; font-size: 11px; border-radius: 6px;">
-                    <i class="fa-solid fa-trash-can"></i> Hapus
+            <td style="padding:8px; vertical-align:top;">${diffHtml}</td>
+            <td style="text-align:center; padding:8px;">
+                <button type="button" class="btn btn-sm btn-outline-danger" onclick="deletePreviewRow(${row.temp_id})" style="padding:3px 8px; font-size:11px;">
+                    <i class="fa-solid fa-trash-can"></i>
                 </button>
             </td>
         </tr>`;
     });
-
     tbody.innerHTML = html;
 }
 
@@ -891,18 +967,19 @@ function cancelVerifyImport() {
 }
 
 function commitVerifiedImport() {
-    const validRows = verifiedRows.filter(r => r.is_valid);
+    verifiedRows.forEach(r => computeRowValidity(r));
+    const validRows = verifiedRows.filter(r => r.is_valid && r.selected);
     if (validRows.length === 0) {
-        alert('Tidak ada data santri yang berstatus valid untuk disimpan ke sistem.');
+        alert('Tidak ada data santri yang berstatus valid & tercentang untuk disimpan ke sistem.');
         return;
     }
 
     const newCount = validRows.filter(r => (r.action_type || 'insert') === 'insert').length;
     const updCount = validRows.filter(r => r.action_type === 'update').length;
-    const invalidCount = verifiedRows.length - validRows.length;
+    const invalidCount = verifiedRows.filter(r => !r.is_valid).length;
     let confirmMsg = 'Simpan perubahan ke sistem: ' + newCount + ' santri baru ditambahkan dan ' + updCount + ' data santri lama diperbarui secara massal?';
     if (invalidCount > 0) {
-        confirmMsg += '\n\nPerhatian: ' + invalidCount + ' data bermasalah akan dilewati.';
+        confirmMsg += '\n\nPerhatian: ' + invalidCount + ' data belum lengkap (NIS kosong / kelas belum dipilih / NIK rusak) akan dilewati.';
     }
 
     if (!confirm(confirmMsg)) {
@@ -916,9 +993,15 @@ function commitVerifiedImport() {
         btnCommit.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Memproses & Menyimpan Data...';
     }
 
+    const payloadStudents = validRows.map(r => Object.assign({}, r.data || {}, {
+        selected: true,
+        class_choice: r.class_choice
+    }));
+
     const postData = new URLSearchParams();
     postData.append('unit_id', verifyUnitId);
-    postData.append('students_json', JSON.stringify(validRows));
+    postData.append('students_json', JSON.stringify(payloadStudents));
+    postData.append('kk_resolutions_json', JSON.stringify(window.verifyKkResolutions || {}));
     postData.append('csrf_token', '<?= CSRF::getToken() ?>');
 
     fetch('<?= $baseUrl ?>/students/confirm-import', {
@@ -956,13 +1039,38 @@ document.addEventListener('DOMContentLoaded', function() {
     <?php if (!empty($pendingImport) && !empty($pendingImport['rows'])): ?>
         const initialImport = <?= json_encode($pendingImport) ?>;
         if (initialImport && initialImport.rows && initialImport.rows.length > 0) {
-            verifiedRows = initialImport.rows;
-            window.verifyUnchangedCount = parseInt(initialImport.unchanged_count || 0, 10) || 0;
+            verifiedRows = initialImport.rows.map((r, idx) => ({
+                temp_id: r.row_num || (idx + 1),
+                row_num: r.row_num || (idx + 1),
+                selected: !(r.nis_missing || (r.class_status === 'needs_selection') || Object.keys(r.corrupted_fields || {}).length > 0),
+                action_type: r.action_type || 'insert',
+                matched_student_id: r.matched_student_id || null,
+                nis_missing: !!r.nis_missing,
+                nis_duplicate_in_file: !!r.nis_duplicate_in_file,
+                corrupted_fields: r.corrupted_fields || {},
+                rombel_excel: r.rombel_excel || '',
+                class_status: r.class_status || 'matched',
+                class_choice: r.class_choice || '',
+                current_class_name: r.current_class_name || '',
+                diffs: r.diffs || [],
+                data: r.data || {}
+            }));
+            window.verifySystemClasses = initialImport.classes || [];
+            window.verifyKkConflicts = initialImport.kk_conflicts || [];
+            window.verifyKkResolutions = {};
+            window.verifyKkConflicts.forEach(c => {
+                window.verifyKkResolutions[c.no_kk] = {
+                    father_name: (c.father_options && c.father_options[0]) || '',
+                    mother_name: (c.mother_options && c.mother_options[0]) || ''
+                };
+            });
+            window.verifyUnchangedCount = 0;
             if (initialImport.unit_id) {
                 verifyUnitId = initialImport.unit_id;
             }
             openVerifyModal();
             currentVerifyFilter = 'all';
+            renderVerifyKkConflicts();
             renderVerifyTable();
         }
     <?php endif; ?>
