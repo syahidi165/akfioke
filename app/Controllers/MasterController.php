@@ -4725,14 +4725,31 @@ class MasterController extends Controller {
             [$unitId, $taId]
         );
 
+        $scheduleCounts = [];
+        try {
+            $schedRows = Database::fetchAll(
+                "SELECT class_id, subject_id, COUNT(*) as cnt
+                 FROM class_schedules
+                 WHERE unit_id = ? AND academic_year_id = ? AND subject_id IS NOT NULL
+                 GROUP BY class_id, subject_id",
+                [$unitId, $taId]
+            );
+            foreach ($schedRows as $sr) {
+                $scheduleCounts[$sr['class_id'] . '_' . $sr['subject_id']] = (int)$sr['cnt'];
+            }
+        } catch (\Throwable $e) {
+            $scheduleCounts = [];
+        }
+
         $this->view('master/subjects', [
-            'pageTitle'    => 'Mata Pelajaran & Penugasan Guru Pengampu',
-            'subjects'     => $subjects,
-            'teachers'     => $teachers,
-            'classes'      => $classes,
-            'assignments'  => $assignments,
-            'unitId'       => $unitId,
-            'kpiStandards' => $kpiStandards
+            'pageTitle'      => 'Mata Pelajaran & Penugasan Guru Pengampu',
+            'subjects'       => $subjects,
+            'teachers'       => $teachers,
+            'classes'        => $classes,
+            'assignments'    => $assignments,
+            'unitId'         => $unitId,
+            'kpiStandards'   => $kpiStandards,
+            'scheduleCounts' => $scheduleCounts
         ]);
     }
 
@@ -4855,6 +4872,366 @@ class MasterController extends Controller {
             }
         }
         $this->redirect(Auth::baseUrl() . '/subjects');
+    }
+
+    private function sendJsonResponse(array $payload, int $statusCode = 200): void {
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        http_response_code($statusCode);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    private function fetchTeacherSubjectRow(int $assignmentId): ?array {
+        return Database::fetch(
+            "SELECT ts.id, ts.employee_id, ts.subject_id, ts.class_id, ts.academic_year_id,
+                    e.nama as teacher_name, e.nipy as teacher_nipy, e.position as teacher_position,
+                    e.unit_id as emp_unit_id, eu.code as homebase_unit_code,
+                    s.name as subject_name, s.code as subject_code, s.type as subject_type,
+                    c.name as class_name
+             FROM teacher_subjects ts
+             JOIN subjects s ON ts.subject_id = s.id
+             JOIN employees e ON ts.employee_id = e.id AND e.is_deleted = 0 AND e.status = 'Aktif'
+             LEFT JOIN units eu ON e.unit_id = eu.id
+             JOIN classes c ON ts.class_id = c.id
+             WHERE ts.id = ?",
+            [$assignmentId]
+        ) ?: null;
+    }
+
+    private function getUnitScheduleCount(int $unitId, int $taId, int $classId, int $subjectId): int {
+        try {
+            $row = Database::fetch(
+                "SELECT COUNT(*) as cnt FROM class_schedules WHERE unit_id = ? AND academic_year_id = ? AND class_id = ? AND subject_id = ?",
+                [$unitId, $taId, $classId, $subjectId]
+            );
+            return (int)($row['cnt'] ?? 0);
+        } catch (\Throwable $e) {
+            return 0;
+        }
+    }
+
+    public function apiAssignTeacherSubject(): void {
+        $this->requireRole(['operator_sekolah', 'operator_yayasan']);
+        self::ensureUserRolesUnitColumn();
+        $unitId = Auth::hasRole('operator_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());
+        $employeeId = (int)($_POST['employee_id'] ?? 0);
+        $subjectId = (int)($_POST['subject_id'] ?? 0);
+        $classId = (int)($_POST['class_id'] ?? 0);
+        $taId = Auth::academicYearId();
+
+        if (!$employeeId || !$subjectId || !$classId) {
+            $this->sendJsonResponse(['ok' => false, 'message' => 'Data guru, mapel, dan kelas wajib diisi.'], 422);
+        }
+
+        $emp = Database::fetch(
+            "SELECT e.id, e.nama
+             FROM employees e
+             WHERE e.id = ? AND e.is_deleted = 0 AND e.status = 'Aktif'
+               AND (
+                   e.unit_id = ?
+                   OR EXISTS (SELECT 1 FROM user_roles urx WHERE urx.user_id = e.user_id AND urx.unit_id = ?)
+               )",
+            [$employeeId, $unitId, $unitId]
+        );
+        $sub = Database::fetch("SELECT id, name FROM subjects WHERE id = ? AND unit_id = ?", [$subjectId, $unitId]);
+        $cls = Database::fetch("SELECT id, name FROM classes WHERE id = ? AND unit_id = ? AND academic_year_id = ?", [$classId, $unitId, $taId]);
+
+        if (!$emp || !$sub || !$cls) {
+            $this->sendJsonResponse(['ok' => false, 'message' => 'Guru, mata pelajaran, atau kelas bukan milik unit sekolah ini.'], 422);
+        }
+
+        $existing = Database::fetch(
+            "SELECT ts.id, ts.employee_id, e.nama as teacher_name
+             FROM teacher_subjects ts
+             LEFT JOIN employees e ON ts.employee_id = e.id
+             WHERE ts.subject_id = ? AND ts.class_id = ? AND ts.academic_year_id = ?",
+            [$subjectId, $classId, $taId]
+        );
+
+        $prevInfo = null;
+        if ($existing) {
+            $prevInfo = [
+                'employee_id'  => (int)$existing['employee_id'],
+                'teacher_name' => $existing['teacher_name'] ?? ''
+            ];
+            Database::execute("UPDATE teacher_subjects SET employee_id = ? WHERE id = ?", [$employeeId, $existing['id']]);
+            $assignmentId = (int)$existing['id'];
+        } else {
+            Database::execute(
+                "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id) VALUES (?, ?, ?, ?)",
+                [$employeeId, $subjectId, $classId, $taId]
+            );
+            $assignmentId = (int)Database::lastInsertId();
+        }
+
+        AuditLog::log('ASSIGN_TEACHER_SUBJECT', 'teacher_subjects', $assignmentId, null, [
+            'employee' => $emp['nama'],
+            'subject'  => $sub['name'],
+            'class'    => $cls['name']
+        ]);
+
+        $row = $this->fetchTeacherSubjectRow($assignmentId);
+        $schedCount = $this->getUnitScheduleCount($unitId, $taId, $classId, $subjectId);
+
+        $this->sendJsonResponse([
+            'ok'             => true,
+            'assignment'     => $row,
+            'replaced'       => (bool)$existing,
+            'previous'       => $prevInfo,
+            'schedule_count' => $schedCount
+        ]);
+    }
+
+    public function apiUnassignTeacherSubject(): void {
+        $this->requireRole(['operator_sekolah', 'operator_yayasan']);
+        $unitId = Auth::hasRole('operator_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());
+        $taId = Auth::academicYearId();
+        $assignmentId = (int)($_POST['assignment_id'] ?? 0);
+        $subjectId = (int)($_POST['subject_id'] ?? 0);
+        $classId = (int)($_POST['class_id'] ?? 0);
+
+        if ($assignmentId > 0) {
+            $ts = Database::fetch(
+                "SELECT ts.id, ts.employee_id, ts.subject_id, ts.class_id,
+                        e.nama as teacher_name, s.name as subject_name, c.name as class_name
+                 FROM teacher_subjects ts
+                 JOIN employees e ON ts.employee_id = e.id
+                 JOIN subjects s ON ts.subject_id = s.id
+                 JOIN classes c ON ts.class_id = c.id
+                 WHERE ts.id = ? AND s.unit_id = ?",
+                [$assignmentId, $unitId]
+            );
+        } elseif ($subjectId > 0 && $classId > 0) {
+            $ts = Database::fetch(
+                "SELECT ts.id, ts.employee_id, ts.subject_id, ts.class_id,
+                        e.nama as teacher_name, s.name as subject_name, c.name as class_name
+                 FROM teacher_subjects ts
+                 JOIN employees e ON ts.employee_id = e.id
+                 JOIN subjects s ON ts.subject_id = s.id
+                 JOIN classes c ON ts.class_id = c.id
+                 WHERE ts.subject_id = ? AND ts.class_id = ? AND ts.academic_year_id = ? AND s.unit_id = ?",
+                [$subjectId, $classId, $taId, $unitId]
+            );
+        } else {
+            $ts = null;
+        }
+
+        if (!$ts) {
+            $this->sendJsonResponse(['ok' => false, 'message' => 'Data penugasan tidak ditemukan atau bukan milik unit ini.'], 404);
+        }
+
+        Database::execute("DELETE FROM teacher_subjects WHERE id = ?", [(int)$ts['id']]);
+        AuditLog::log('UNASSIGN_TEACHER_SUBJECT', 'teacher_subjects', (int)$ts['id'], null, [
+            'teacher' => $ts['teacher_name'],
+            'subject' => $ts['subject_name'],
+            'class'   => $ts['class_name']
+        ]);
+
+        $this->sendJsonResponse([
+            'ok'      => true,
+            'deleted' => $ts
+        ]);
+    }
+
+    public function apiAssignBulkTeacherSubject(): void {
+        $this->requireRole(['operator_sekolah', 'operator_yayasan']);
+        self::ensureUserRolesUnitColumn();
+        $unitId = Auth::hasRole('operator_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());
+        $taId = Auth::academicYearId();
+        $mode = trim($_POST['mode'] ?? '');
+
+        $pairs = []; // Each: ['employee_id' => int, 'subject_id' => int, 'class_id' => int]
+
+        if ($mode === 'parallel_classes') {
+            $employeeId = (int)($_POST['employee_id'] ?? 0);
+            $subjectId = (int)($_POST['subject_id'] ?? 0);
+            $classIds = $_POST['class_ids'] ?? [];
+            if (!is_array($classIds)) {
+                $classIds = array_filter(array_map('intval', explode(',', (string)$classIds)));
+            }
+            foreach ($classIds as $cid) {
+                $cid = (int)$cid;
+                if ($employeeId && $subjectId && $cid) {
+                    $pairs[] = ['employee_id' => $employeeId, 'subject_id' => $subjectId, 'class_id' => $cid];
+                }
+            }
+        } elseif ($mode === 'multi_subjects') {
+            $employeeId = (int)($_POST['employee_id'] ?? 0);
+            $classId = (int)($_POST['class_id'] ?? 0);
+            $subjectIds = $_POST['subject_ids'] ?? [];
+            if (!is_array($subjectIds)) {
+                $subjectIds = array_filter(array_map('intval', explode(',', (string)$subjectIds)));
+            }
+            foreach ($subjectIds as $sid) {
+                $sid = (int)$sid;
+                if ($employeeId && $sid && $classId) {
+                    $pairs[] = ['employee_id' => $employeeId, 'subject_id' => $sid, 'class_id' => $classId];
+                }
+            }
+        } elseif ($mode === 'copy_class') {
+            $sourceClassId = (int)($_POST['source_class_id'] ?? 0);
+            $targetClassId = (int)($_POST['target_class_id'] ?? 0);
+            $overwrite = !empty($_POST['overwrite']) && $_POST['overwrite'] !== '0';
+            if (!$sourceClassId || !$targetClassId || $sourceClassId === $targetClassId) {
+                $this->sendJsonResponse(['ok' => false, 'message' => 'Kelas sumber dan kelas tujuan harus valid dan berbeda.'], 422);
+            }
+            $srcCls = Database::fetch("SELECT id FROM classes WHERE id = ? AND unit_id = ? AND academic_year_id = ?", [$sourceClassId, $unitId, $taId]);
+            $tgtCls = Database::fetch("SELECT id FROM classes WHERE id = ? AND unit_id = ? AND academic_year_id = ?", [$targetClassId, $unitId, $taId]);
+            if (!$srcCls || !$tgtCls) {
+                $this->sendJsonResponse(['ok' => false, 'message' => 'Kelas sumber atau tujuan tidak ditemukan di unit ini.'], 422);
+            }
+            $srcRows = Database::fetchAll(
+                "SELECT ts.employee_id, ts.subject_id
+                 FROM teacher_subjects ts
+                 JOIN subjects s ON ts.subject_id = s.id
+                 JOIN employees e ON ts.employee_id = e.id AND e.is_deleted = 0 AND e.status = 'Aktif'
+                 WHERE ts.class_id = ? AND ts.academic_year_id = ? AND s.unit_id = ?",
+                [$sourceClassId, $taId, $unitId]
+            );
+            foreach ($srcRows as $sr) {
+                if (!$overwrite) {
+                    $existsTgt = Database::fetch(
+                        "SELECT id FROM teacher_subjects WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
+                        [(int)$sr['subject_id'], $targetClassId, $taId]
+                    );
+                    if ($existsTgt) {
+                        continue;
+                    }
+                }
+                $pairs[] = [
+                    'employee_id' => (int)$sr['employee_id'],
+                    'subject_id'  => (int)$sr['subject_id'],
+                    'class_id'    => $targetClassId
+                ];
+            }
+        } else {
+            $this->sendJsonResponse(['ok' => false, 'message' => 'Mode bulk tidak dikenali.'], 422);
+        }
+
+        if (empty($pairs)) {
+            $this->sendJsonResponse(['ok' => false, 'message' => 'Tidak ada penugasan valid yang dapat diproses.'], 422);
+        }
+
+        $savedRows = [];
+        $undoOps = [];
+
+        foreach ($pairs as $p) {
+            $emp = Database::fetch(
+                "SELECT e.id, e.nama
+                 FROM employees e
+                 WHERE e.id = ? AND e.is_deleted = 0 AND e.status = 'Aktif'
+                   AND (
+                       e.unit_id = ?
+                       OR EXISTS (SELECT 1 FROM user_roles urx WHERE urx.user_id = e.user_id AND urx.unit_id = ?)
+                   )",
+                [$p['employee_id'], $unitId, $unitId]
+            );
+            $sub = Database::fetch("SELECT id, name FROM subjects WHERE id = ? AND unit_id = ?", [$p['subject_id'], $unitId]);
+            $cls = Database::fetch("SELECT id, name FROM classes WHERE id = ? AND unit_id = ? AND academic_year_id = ?", [$p['class_id'], $unitId, $taId]);
+            if (!$emp || !$sub || !$cls) {
+                continue;
+            }
+
+            $existing = Database::fetch(
+                "SELECT id, employee_id FROM teacher_subjects WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
+                [$p['subject_id'], $p['class_id'], $taId]
+            );
+
+            if ($existing) {
+                $prevEmpId = (int)$existing['employee_id'];
+                Database::execute("UPDATE teacher_subjects SET employee_id = ? WHERE id = ?", [$p['employee_id'], $existing['id']]);
+                $assignmentId = (int)$existing['id'];
+                $undoOps[] = [
+                    'action'               => 'updated',
+                    'assignment_id'        => $assignmentId,
+                    'previous_employee_id' => $prevEmpId,
+                    'subject_id'           => $p['subject_id'],
+                    'class_id'             => $p['class_id']
+                ];
+            } else {
+                Database::execute(
+                    "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id) VALUES (?, ?, ?, ?)",
+                    [$p['employee_id'], $p['subject_id'], $p['class_id'], $taId]
+                );
+                $assignmentId = (int)Database::lastInsertId();
+                $undoOps[] = [
+                    'action'        => 'inserted',
+                    'assignment_id' => $assignmentId,
+                    'subject_id'    => $p['subject_id'],
+                    'class_id'      => $p['class_id']
+                ];
+            }
+
+            AuditLog::log('ASSIGN_TEACHER_SUBJECT', 'teacher_subjects', $assignmentId, null, [
+                'employee' => $emp['nama'],
+                'subject'  => $sub['name'],
+                'class'    => $cls['name'],
+                'bulk'     => $mode
+            ]);
+
+            $row = $this->fetchTeacherSubjectRow($assignmentId);
+            if ($row) {
+                $savedRows[] = $row;
+            }
+        }
+
+        $this->sendJsonResponse([
+            'ok'             => true,
+            'assignments'    => $savedRows,
+            'affected_count' => count($savedRows),
+            'undo_ops'       => $undoOps
+        ]);
+    }
+
+    public function apiUpdateSubjectKpi(): void {
+        $this->requireRole(['operator_sekolah', 'operator_yayasan']);
+        $unitId = Auth::hasRole('operator_sekolah') ? Auth::unitId() : (int)($_POST['unit_id'] ?? Auth::unitId());
+        $taId = Auth::academicYearId();
+        $subjectId = (int)($_POST['subject_id'] ?? 0);
+        $newKpi = trim((string)($_POST['deputi_kpi_category'] ?? ''));
+        $newKpiVal = $newKpi !== '' ? $newKpi : null;
+
+        if ($subjectId <= 0) {
+            $this->sendJsonResponse(['ok' => false, 'message' => 'Mata pelajaran tidak valid.'], 422);
+        }
+
+        $sub = Database::fetch("SELECT id, name, deputi_kpi_category FROM subjects WHERE id = ? AND unit_id = ?", [$subjectId, $unitId]);
+        if (!$sub) {
+            $this->sendJsonResponse(['ok' => false, 'message' => 'Mata pelajaran tidak ditemukan pada unit sekolah ini.'], 404);
+        }
+
+        if ($newKpiVal !== null) {
+            $validStd = Database::fetch(
+                "SELECT id FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND kpi_category = ?",
+                [$unitId, $taId, $newKpiVal]
+            );
+            if (!$validStd) {
+                $this->sendJsonResponse(['ok' => false, 'message' => 'Kategori Standar KPI tidak terdaftar pada unit sekolah ini.'], 422);
+            }
+        }
+
+        $prevKpi = $sub['deputi_kpi_category'] ?? null;
+        Database::execute(
+            "UPDATE subjects SET deputi_kpi_category = ?, updated_at = NOW() WHERE id = ? AND unit_id = ?",
+            [$newKpiVal, $subjectId, $unitId]
+        );
+        AuditLog::log(
+            'UPDATE_SUBJECT_KPI',
+            'subjects',
+            $subjectId,
+            ['deputi_kpi_category' => $prevKpi],
+            ['deputi_kpi_category' => $newKpiVal]
+        );
+
+        $this->sendJsonResponse([
+            'ok'                  => true,
+            'subject_id'          => $subjectId,
+            'deputi_kpi_category' => $newKpiVal,
+            'previous_kpi'        => $prevKpi
+        ]);
     }
 
     // --- 7. AKUN PENGGUNA SEKOLAH (GURU, KARYAWAN, OPERATOR SEKOLAH) ---

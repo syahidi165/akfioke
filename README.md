@@ -1,7 +1,7 @@
 # MASEKO / AKFIOKE — Sistem Manajemen Sekolah Terpadu & Penilaian Kinerja (AKFI)
 ### Yayasan Islam Al Kahfi Batam
 
-> *Terakhir diperbarui: 04 Desember 2026 (Sinkronisasi codebase hingga Penyelarasan Format Resmi 28 Kolom Dapodik Siswa, Anti-Konversi Ilmiah `E+15`, Verifikasi Pra-Impor Berbasis NIS dengan Resolusi Konflik Per Kolom & No. KK Sama, Pemetaan Kelas Sistem Ketat, & Lembar Profil Siswa `/students/profile/:id` dengan Grafik Radar Performa Mapel Dinamis)*
+> *Terakhir diperbarui: 04 Desember 2026 (Sinkronisasi codebase hingga Papan Drag-and-Drop Pengaturan Pos Mapel per Kelas & Standar KPI Deputi `/subjects` dengan Auto-Save + Undo, Mode Kuas, Terapkan Paralel, Salin Kelas, serta Penyelarasan Format Resmi 28 Kolom Dapodik Siswa & Profil Radar Dinamis)*
 
 Aplikasi web enterprise yang dikembangkan khusus untuk **Yayasan Islam Al Kahfi Batam** menggunakan **PHP 8.x Native + MariaDB/MySQL**, dirancang responsif dengan orientasi **Sidebar**, dukungan **Progressive Web App (PWA)**, multi-role switcher, **Delegasi Izin Switch Akun**, filter **Tahun Ajaran & Semester (Opsi B: 1 TA = 2 Semester Juli–Juni)** global, penyimpanan multi-tier (**Hot & Cold Storage NAS**), serta berjalan secara **offline-ready** tanpa ketergantungan CDN eksternal.
 
@@ -67,7 +67,8 @@ Aplikasi web enterprise yang dikembangkan khusus untuk **Yayasan Islam Al Kahfi 
 - **RAPBS Unit (Akun 501–509):** Penyusunan draf RAPBS oleh Kepala Sekolah (termasuk hapus poin usulan), monitoring realisasi anggaran, dan alur persetujuan berjenjang 3 tingkat.
 - **Monitoring Yayasan:** Target Hari Kerja & Kajian Tahunan, Dashboard Kehadiran Guru Yayasan (terisolasi per unit binaan Deputi), Rekap Supervisi Guru seluruh unit, dan pemberian lencana (*Badge*) SDM.
 
-### 5. Struktur Kurikulum (`FR-9023a`) & Jadwal Pelajaran Interaktif
+### 5. Pengaturan Pos Mapel Drag-and-Drop, Struktur Kurikulum (`FR-9023a`) & Jadwal Pelajaran Interaktif
+- **Papan Drag-and-Drop Pengaturan Mapel & KPI Deputi (`/subjects`):** Operator Sekolah & Operator Yayasan dapat melakukan plotting guru ke pos mapel per kelas secara visual melalui panel **Bank Guru / Bank Mapel** (mendukung guru **Lintas Unit**) dan **Papan Pos per Kelas** (hanya menampilkan mapel yang ditambahkan ke kelas tersebut), lengkap dengan **Auto-Save + Tombol Undo (7 detik)**, **Mode Kuas / Stempel** (klik guru lalu klik-klik pos kelas untuk perangkat sentuh/touchpad), **Terapkan ke Kelas Paralel**, **Salin Susunan Mapel Antar Kelas**, indikator jam jadwal aktif (`class_schedules`), serta **Papan Kanban Standar KPI Deputi** untuk mengelompokkan mapel ke standar KPI mutu (`POST /subjects/api/assign`, `/subjects/api/unassign`, `/subjects/api/assign-bulk`, `/subjects/api/update-kpi`) sembari tetap menyediakan **Tabel Klasik & Modal** sebagai alternatif.
 - **Struktur Kurikulum (`FR-9023a`):** Pengaturan kurikulum per jenjang oleh Kepala Sekolah / Waka Kurikulum yang sinkron otomatis ke master mata pelajaran unit, dilengkapi pratinjau cetak & PDF resmi.
 - **Jadwal Pelajaran & Radar Guru Badal (`/jadwal/kelas`, `/jadwal/tahfidz`):** Penjadwalan pelajaran kelas dan halaqah tahfidz, pengaturan slot jam pelajaran (pop-up modal dengan layering z-index aman di atas kartu), serta radar status mengajar & penugasan guru pengganti (inval/badal).
 
