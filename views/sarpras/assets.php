@@ -4,27 +4,33 @@ use Core\SecurityHelper;
 
 $isYayasan = $access['isYayasan'];
 $canManage = in_array($access['activeRole'], ['sarpras', 'operator_yayasan', 'direktur_sarpras'], true);
+$isGlobalInventory = $isGlobalInventory ?? false;
+$assetScopeFilter = $assetScopeFilter ?? '';
+$unitAssetCount = $unitAssetCount ?? 0;
+$unitAssetTotalValue = $unitAssetTotalValue ?? 0.0;
+$sharedAssetCount = $sharedAssetCount ?? 0;
+$sharedAssetTotalValue = $sharedAssetTotalValue ?? 0.0;
 ?>
 
-<div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 24px;">
+<div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 20px;">
     <div>
         <div style="display: flex; align-items: center; gap: 10px;">
             <h1 class="page-title" style="margin: 0; font-size: 24px; font-weight: 800; color: #1e293b;">
-                <i class="fa-solid fa-boxes-stacked" style="color: #0f766e; margin-right: 8px;"></i> Inventaris & Aset Sekolah
+                <i class="fa-solid fa-boxes-stacked" style="color: #0f766e; margin-right: 8px;"></i> <?= $isGlobalInventory ? 'Inventaris Aset Seluruh Yayasan' : 'Inventaris &amp; Aset Sekolah' ?>
             </h1>
             <span class="badge" style="background: #ccfbf1; color: #0f766e; border: 1px solid #99f6e4; font-size: 13px; font-weight: 700; padding: 4px 10px;">
                 Total: <?= count($assets) ?> Aset
             </span>
         </div>
         <div class="page-subtitle" style="color: #64748b; font-size: 13px; margin-top: 4px;">
-            Pendataan, pengelolaan kondisi, pemegang aset guru/karyawan, serta riwayat stok sarana prasarana unit sekolah.
+            Pendataan, pengelolaan kondisi, pemegang aset guru/karyawan, serta pemisahan pencatatan aset unit dan Aset Bersama Gedung.
         </div>
     </div>
     <div style="display: flex; gap: 8px; flex-wrap: wrap;">
         <a href="<?= $baseUrl ?>/sarpras/categories" class="btn btn-outline" style="display: inline-flex; align-items: center; gap: 6px;">
             <i class="fa-solid fa-tags"></i> Kelola Kategori
         </a>
-        <a href="<?= $baseUrl ?>/sarpras/assets/export?unit_id=<?= $selectedUnit ?? '' ?>" class="btn btn-outline" style="display: inline-flex; align-items: center; gap: 6px;">
+        <a href="<?= $baseUrl ?>/sarpras/assets/export?unit_id=<?= $selectedUnit ?? '' ?>&asset_scope=<?= urlencode($assetScopeFilter) ?>" class="btn btn-outline" style="display: inline-flex; align-items: center; gap: 6px;">
             <i class="fa-solid fa-file-excel" style="color: #16a34a;"></i> Ekspor Excel
         </a>
         <?php if ($canManage): ?>
@@ -35,6 +41,32 @@ $canManage = in_array($access['activeRole'], ['sarpras', 'operator_yayasan', 'di
                 <i class="fa-solid fa-plus"></i> Tambah Aset Manual
             </button>
         <?php endif; ?>
+    </div>
+</div>
+
+<!-- KARTU NILAI TERPISAH: ASET UNIT VS ASET BERSAMA GEDUNG (ANTI DOBEL HITUNG) -->
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; margin-bottom: 20px;">
+    <div class="card" style="border: 1px solid #99f6e4; border-left: 5px solid #0f766e; border-radius: 12px; background: #f0fdfa;">
+        <div class="card-body" style="padding: 16px 20px;">
+            <div style="font-size: 12px; font-weight: 700; color: #0f766e; text-transform: uppercase;">Total Nilai Aset Unit</div>
+            <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin: 4px 0;">
+                <?= SecurityHelper::formatRupiah($unitAssetTotalValue) ?>
+            </div>
+            <div style="font-size: 12px; color: #475569;">
+                <strong><?= (int)$unitAssetCount ?></strong> item aset milik unit (tidak mencakup Aset Bersama Gedung).
+            </div>
+        </div>
+    </div>
+    <div class="card" style="border: 1px solid #bfdbfe; border-left: 5px solid #0284c7; border-radius: 12px; background: #eff6ff;">
+        <div class="card-body" style="padding: 16px 20px;">
+            <div style="font-size: 12px; font-weight: 700; color: #0369a1; text-transform: uppercase;">Aset Bersama Gedung (Info)</div>
+            <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin: 4px 0;">
+                <?= SecurityHelper::formatRupiah($sharedAssetTotalValue) ?>
+            </div>
+            <div style="font-size: 12px; color: #475569;">
+                <strong><?= (int)$sharedAssetCount ?></strong> item fasilitas bersama (info terpisah — tidak dijumlahkan ke aset unit agar tidak dobel hitung).
+            </div>
+        </div>
     </div>
 </div>
 
@@ -85,6 +117,15 @@ $canManage = in_array($access['activeRole'], ['sarpras', 'operator_yayasan', 'di
                     <option value="Aktif" <?= ($selectedStatus === 'Aktif') ? 'selected' : '' ?>>Aset Aktif</option>
                     <option value="Scrapped" <?= ($selectedStatus === 'Scrapped') ? 'selected' : '' ?>>Telah Di-Scrap</option>
                     <option value="" <?= ($selectedStatus === '') ? 'selected' : '' ?>>Semua Status</option>
+                </select>
+            </div>
+
+            <div style="flex: 1; min-width: 160px;">
+                <label class="form-label" style="font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 4px; display: block;">Jenis Kepemilikan</label>
+                <select name="asset_scope" class="form-control" onchange="this.form.submit()">
+                    <option value="" <?= ($assetScopeFilter === '') ? 'selected' : '' ?>>Semua Aset</option>
+                    <option value="unit_only" <?= ($assetScopeFilter === 'unit_only') ? 'selected' : '' ?>>Aset Unit</option>
+                    <option value="shared_only" <?= ($assetScopeFilter === 'shared_only') ? 'selected' : '' ?>>Aset Bersama Gedung</option>
                 </select>
             </div>
 
@@ -159,8 +200,15 @@ $canManage = in_array($access['activeRole'], ['sarpras', 'operator_yayasan', 'di
                                 </td>
                                 <td style="padding: 12px 16px;">
                                     <span class="badge badge-info" style="font-size: 11px;">
-                                        <?= SecurityHelper::escape($asset['unit_code'] ?? $asset['unit_name']) ?>
+                                        <?= !empty($asset['is_shared']) ? 'PJ: ' : '' ?><?= SecurityHelper::escape($asset['unit_code'] ?? $asset['unit_name']) ?>
                                     </span>
+                                    <?php if (!empty($asset['is_shared'])): ?>
+                                        <div style="margin-top: 4px;">
+                                            <span class="badge" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 10px;">
+                                                <i class="fa-solid fa-building-user"></i> Aset Bersama: <?= SecurityHelper::escape($asset['shared_unit_labels'] ?: '-') ?>
+                                            </span>
+                                        </div>
+                                    <?php endif; ?>
                                 </td>
                                 <td style="padding: 12px 16px;">
                                     <?php if ($asset['condition_status'] === 'Baik'): ?>
@@ -195,21 +243,26 @@ $canManage = in_array($access['activeRole'], ['sarpras', 'operator_yayasan', 'di
                                     <?php endif; ?>
                                 </td>
                                 <?php if ($canManage): ?>
+                                    <?php $canManageThisRow = in_array($access['activeRole'], ['operator_yayasan', 'direktur_sarpras'], true) || ((int)$asset['unit_id'] === (int)$access['unitId']); ?>
                                     <td style="padding: 12px 16px; text-align: right;">
-                                        <div style="display: inline-flex; gap: 4px;">
-                                            <button type="button" class="btn btn-sm btn-outline" 
-                                                    onclick='openEditAssetModal(<?= json_encode($asset) ?>)'
-                                                    title="Edit Aset">
-                                                <i class="fa-solid fa-pen-to-square"></i>
-                                            </button>
-                                            <form method="POST" action="<?= $baseUrl ?>/sarpras/assets/delete" onsubmit="return confirm('Apakah Anda yakin ingin menghapus aset <?= SecurityHelper::escape($asset['name']) ?> (<?= SecurityHelper::escape($asset['asset_code']) ?>) dari sistem?');" style="margin: 0;">
-                                                <?= $csrfField ?>
-                                                <input type="hidden" name="id" value="<?= $asset['id'] ?>">
-                                                <button type="submit" class="btn btn-sm btn-danger" title="Hapus Aset">
-                                                    <i class="fa-solid fa-trash-can"></i>
+                                        <?php if ($canManageThisRow): ?>
+                                            <div style="display: inline-flex; gap: 4px;">
+                                                <button type="button" class="btn btn-sm btn-outline" 
+                                                        onclick='openEditAssetModal(<?= json_encode($asset) ?>)'
+                                                        title="Edit Aset">
+                                                    <i class="fa-solid fa-pen-to-square"></i>
                                                 </button>
-                                            </form>
-                                        </div>
+                                                <form method="POST" action="<?= $baseUrl ?>/sarpras/assets/delete" onsubmit="return confirm('Apakah Anda yakin ingin menghapus aset <?= SecurityHelper::escape($asset['name']) ?> (<?= SecurityHelper::escape($asset['asset_code']) ?>) dari sistem?');" style="margin: 0;">
+                                                    <?= $csrfField ?>
+                                                    <input type="hidden" name="id" value="<?= $asset['id'] ?>">
+                                                    <button type="submit" class="btn btn-sm btn-danger" title="Hapus Aset">
+                                                        <i class="fa-solid fa-trash-can"></i>
+                                                    </button>
+                                                </form>
+                                            </div>
+                                        <?php else: ?>
+                                            <span class="badge badge-secondary" style="font-size: 10px;">Info Aset Bersama</span>
+                                        <?php endif; ?>
                                     </td>
                                 <?php endif; ?>
                             </tr>

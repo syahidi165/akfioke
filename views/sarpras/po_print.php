@@ -536,7 +536,13 @@ $colWidth = $isContractor ? '25%' : '33.33%';
                     <td style="font-weight: 700; color: #0f172a;"><?= SecurityHelper::escape($item['description']) ?></td>
                     <td><?= SecurityHelper::escape($item['specs'] ?: '-') ?></td>
                     <td style="text-align: center; font-size: 7.5pt; font-weight: 600;">
-                        <?php if ($item['rapbs'] === 'YA' && !empty($item['rapbs_item_id'])): ?>
+                        <?php if (!empty($po['is_shared_building']) && $item['rapbs'] === 'YA' && !empty($itemRapbsSplits[$item['id']])): ?>
+                            <?php foreach ($itemRapbsSplits[$item['id']] as $sp):
+                                $spAmt = ((float)($sp['actual_share'] ?? 0) > 0) ? (float)$sp['actual_share'] : (float)($sp['estimated_share'] ?? 0);
+                            ?>
+                                <div><?= SecurityHelper::escape($sp['unit_code']) ?>: <?= SecurityHelper::escape($sp['rapbs_item_pos_code'] ?? $sp['rapbs_pos_code'] ?? '-') ?> (<?= SecurityHelper::formatRupiah($spAmt) ?>)</div>
+                            <?php endforeach; ?>
+                        <?php elseif ($item['rapbs'] === 'YA' && !empty($item['rapbs_item_id'])): ?>
                             Pos <?= SecurityHelper::escape($item['rapbs_item_pos_code'] ?? $item['rapbs_pos_code'] ?? '-') ?>
                         <?php else: ?>
                             <?= ($item['rapbs'] === 'TIDAK') ? 'Non-RAPBS' : SecurityHelper::escape($item['rapbs']) ?>
@@ -665,7 +671,11 @@ $colWidth = $isContractor ? '25%' : '33.33%';
         </div>
     <?php endif; ?>
 
-    <?php if (!empty($deputiCcList)): ?>
+    <?php if (!empty($po['is_shared_building']) && !empty($kepsekCcList)): ?>
+        <div style="font-size: 8pt; color: #334155; margin-top: 8px; padding: 5px 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 3px;">
+            <strong>Tembusan (CC) PO Gedung Bersama:</strong> Kepala Sekolah Unit Terdampak — <?= SecurityHelper::escape(implode(', ', array_map(fn($k) => $k['nama'] . ' [' . $k['unit_code'] . ']', $kepsekCcList))) ?>
+        </div>
+    <?php elseif (!empty($deputiCcList)): ?>
         <div style="font-size: 8pt; color: #334155; margin-top: 8px; padding: 5px 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 3px;">
             <strong>Tembusan (CC):</strong> Deputi Direktur Pendidikan — <?= SecurityHelper::escape(implode(', ', array_column($deputiCcList, 'nama'))) ?>
         </div>

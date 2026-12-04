@@ -6165,6 +6165,203 @@ class MasterController extends Controller {
         $this->redirect(Auth::baseUrl() . '/settings/smtp-kepsek?unit_id=' . $unitId);
     }
 
+    private function ensureDeputiSmtpSchema(): void {
+        $this->ensureKepsekSmtpSchema();
+        try {
+            $exists = Database::fetch(
+                "SELECT COUNT(*) as c FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'smtp_settings' AND COLUMN_NAME = 'user_id'"
+            );
+            if ((int)($exists['c'] ?? 0) === 0) {
+                Database::execute("ALTER TABLE `smtp_settings` ADD COLUMN `user_id` INT(11) NULL AFTER `unit_id`");
+                Database::execute("ALTER TABLE `smtp_settings` ADD INDEX `idx_smtp_scope_user` (`scope`, `user_id`)");
+            }
+        } catch (\Throwable $e) {
+            // Abaikan bila tidak ada privilege DDL di runtime
+        }
+    }
+
+    public function deputiSmtpSettings(): void {
+        $this->requireRole(['deputi_pendidikan', 'operator_yayasan']);
+        $this->ensureDeputiSmtpSchema();
+
+        $isYayasan = Auth::hasRole('operator_yayasan') && Auth::activeRoleName() === 'operator_yayasan';
+        $deputis = Database::fetchAll(
+            "SELECT DISTINCT u.id, COALESCE(e.nama, u.full_name, u.username) as nama, COALESCE(NULLIF(u.email,''), NULLIF(e.email,'')) as email
+             FROM users u
+             JOIN user_roles ur ON u.id = ur.user_id
+             JOIN roles r ON ur.role_id = r.id
+             LEFT JOIN employees e ON e.user_id = u.id AND e.is_deleted = 0
+             WHERE r.name = 'deputi_pendidikan' AND u.is_active = 1
+             ORDER BY nama ASC"
+        );
+
+        $deputiUserId = $isYayasan
+            ? (int)($_GET['deputi_user_id'] ?? ($deputis[0]['id'] ?? Auth::userId()))
+            : (int)Auth::userId();
+
+        $selectedDeputi = null;
+        foreach ($deputis as $d) {
+            if ((int)$d['id'] === $deputiUserId) {
+                $selectedDeputi = $d;
+                break;
+            }
+        }
+
+        $smtp = Database::fetch(
+            "SELECT * FROM smtp_settings WHERE scope = 'deputi_pendidikan' AND user_id = ? LIMIT 1",
+            [$deputiUserId]
+        );
+
+        $dirPengadaanEmails = Database::fetchAll(
+            "SELECT DISTINCT COALESCE(NULLIF(u.email,''), NULLIF(e.email,'')) as email, COALESCE(e.nama, u.full_name, u.username) as nama
+             FROM users u
+             JOIN user_roles ur ON u.id = ur.user_id
+             JOIN roles r ON ur.role_id = r.id
+             LEFT JOIN employees e ON e.user_id = u.id
+             WHERE r.name = 'direktur_pengadaan' AND u.is_active = 1"
+        );
+
+        $this->view('master/smtp_deputi', [
+            'pageTitle'          => 'Pengaturan SMTP Deputi Pendidikan (PO Gedung Bersama)',
+            'deputis'            => $deputis,
+            'selectedDeputi'     => $selectedDeputi,
+            'selectedDeputiId'   => $deputiUserId,
+            'isYayasan'          => $isYayasan,
+            'smtp'               => $smtp,
+            'dirPengadaanEmails' => $dirPengadaanEmails
+        ]);
+    }
+
+    public function saveDeputiSmtpSettings(): void {
+        $this->requireRole(['deputi_pendidikan', 'operator_yayasan']);
+        $this->ensureDeputiSmtpSchema();
+
+        $isYayasan = Auth::hasRole('operator_yayasan') && Auth::activeRoleName() === 'operator_yayasan';
+        $deputiUserId = $isYayasan ? (int)($_POST['deputi_user_id'] ?? Auth::userId()) : (int)Auth::userId();
+
+        $host = trim($_POST['host'] ?? '');
+        $port = (int)($_POST['port'] ?? 587);
+        $username = trim($_POST['username'] ?? '');
+        $password = trim($_POST['password'] ?? '');
+        $encryption = trim($_POST['encryption'] ?? 'tls');
+        $fromEmail = trim($_POST['from_email'] ?? $username);
+        $fromName = trim($_POST['from_name'] ?? 'Deputi Pendidikan');
+        $poRecipientEmail = trim($_POST['po_recipient_email'] ?? '');
+
+        if ($host === '' || $username === '') {
+            $this->setFlash('danger', 'Host SMTP dan Username/Email pengirim wajib diisi.');
+            $this->redirect(Auth::baseUrl() . '/settings/smtp-deputi?deputi_user_id=' . $deputiUserId);
+            return;
+        }
+
+        $existing = Database::fetch(
+            "SELECT * FROM smtp_settings WHERE scope = 'deputi_pendidikan' AND user_id = ? LIMIT 1",
+            [$deputiUserId]
+        );
+
+        if ($existing) {
+            $encPass = $password !== '' ? SecurityHelper::encrypt($password) : $existing['password'];
+            Database::execute(
+                "UPDATE smtp_settings
+                 SET host = ?, port = ?, username = ?, password = ?, encryption = ?,
+                     from_email = ?, from_name = ?, po_recipient_email = ?, updated_at = NOW()
+                 WHERE id = ?",
+                [$host, $port, $username, $encPass, $encryption, $fromEmail ?: $username, $fromName, $poRecipientEmail, $existing['id']]
+            );
+        } else {
+            if ($password === '') {
+                $this->setFlash('danger', 'Password / App Password SMTP wajib diisi saat konfigurasi pertama kali.');
+                $this->redirect(Auth::baseUrl() . '/settings/smtp-deputi?deputi_user_id=' . $deputiUserId);
+                return;
+            }
+            $encPass = SecurityHelper::encrypt($password);
+            Database::execute(
+                "INSERT INTO smtp_settings (unit_id, user_id, scope, host, port, username, password, encryption, from_email, from_name, po_recipient_email)
+                 VALUES (NULL, ?, 'deputi_pendidikan', ?, ?, ?, ?, ?, ?, ?, ?)",
+                [$deputiUserId, $host, $port, $username, $encPass, $encryption, $fromEmail ?: $username, $fromName, $poRecipientEmail]
+            );
+        }
+
+        AuditLog::log('UPDATE_DEPUTI_SMTP_SETTINGS', 'smtp_settings', $deputiUserId, null, [
+            'host'               => $host,
+            'from_email'         => $fromEmail ?: $username,
+            'po_recipient_email' => $poRecipientEmail
+        ]);
+
+        $this->setFlash('success', 'Konfigurasi SMTP Deputi Pendidikan berhasil disimpan terpisah dari SMTP TU dan Kepala Sekolah.');
+        $this->redirect(Auth::baseUrl() . '/settings/smtp-deputi?deputi_user_id=' . $deputiUserId);
+    }
+
+    public function testDeputiSmtp(): void {
+        $this->requireRole(['deputi_pendidikan', 'operator_yayasan']);
+        $this->ensureDeputiSmtpSchema();
+
+        $isYayasan = Auth::hasRole('operator_yayasan') && Auth::activeRoleName() === 'operator_yayasan';
+        $deputiUserId = $isYayasan ? (int)($_POST['deputi_user_id'] ?? Auth::userId()) : (int)Auth::userId();
+        $targetEmail = trim($_POST['test_email'] ?? '');
+
+        $smtp = Database::fetch(
+            "SELECT * FROM smtp_settings WHERE scope = 'deputi_pendidikan' AND user_id = ? LIMIT 1",
+            [$deputiUserId]
+        );
+
+        if ($targetEmail === '' || !$smtp || empty($smtp['host'])) {
+            $this->setFlash('danger', 'Konfigurasi SMTP Deputi belum lengkap atau email tujuan uji coba kosong.');
+            $this->redirect(Auth::baseUrl() . '/settings/smtp-deputi?deputi_user_id=' . $deputiUserId);
+            return;
+        }
+
+        $mail = new PHPMailer(true);
+        try {
+            $mail->isSMTP();
+            $mail->Host       = trim($smtp['host']);
+            $mail->SMTPAuth   = true;
+            $mail->Username   = trim($smtp['username']);
+            $mail->Password   = SecurityHelper::decrypt($smtp['password']) ?: ($smtp['password'] ?? '');
+            $mail->Timeout    = 25;
+            $mail->CharSet    = 'UTF-8';
+
+            $port = (int)($smtp['port'] ?: 587);
+            $enc  = strtolower(trim($smtp['encryption'] ?? ''));
+            if ($enc === 'ssl' || $port === 465) {
+                $mail->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
+                $mail->Port       = $port ?: 465;
+            } elseif ($enc === 'tls' || $port === 587) {
+                $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
+                $mail->Port       = $port ?: 587;
+            } else {
+                $mail->SMTPSecure  = false;
+                $mail->SMTPAutoTLS = false;
+                $mail->Port        = $port ?: 25;
+            }
+
+            $mail->SMTPOptions = [
+                'ssl' => [
+                    'verify_peer'       => false,
+                    'verify_peer_name'  => false,
+                    'allow_self_signed' => true,
+                ]
+            ];
+
+            $fromEmail = trim($smtp['from_email'] ?: $smtp['username']);
+            $fromName  = trim($smtp['from_name'] ?: 'Deputi Pendidikan');
+            $mail->setFrom($fromEmail, $fromName);
+            $mail->addAddress($targetEmail);
+            $mail->isHTML(true);
+            $mail->Subject = 'Uji Coba SMTP Deputi Pendidikan (PO Gedung Bersama)';
+            $mail->Body    = '<h3>Uji Coba SMTP Deputi Pendidikan Berhasil!</h3><p>Konfigurasi SMTP khusus Deputi Pendidikan (terpisah dari SMTP TU dan Kepala Sekolah) siap digunakan untuk mengirim notifikasi PO Gedung Bersama ke Direktur Pengadaan.</p>';
+
+            $mail->send();
+            $this->setFlash('success', "Email uji coba SMTP Deputi berhasil dikirim ke: {$targetEmail}");
+        } catch (\Throwable $e) {
+            $err = !empty($mail->ErrorInfo) ? $mail->ErrorInfo : $e->getMessage();
+            $this->setFlash('danger', 'Gagal mengirim email uji coba: ' . htmlspecialchars($err));
+        }
+
+        $this->redirect(Auth::baseUrl() . '/settings/smtp-deputi?deputi_user_id=' . $deputiUserId);
+    }
+
     // --- 9. PENGATURAN IDENTITAS & LOGO APLIKASI (MASEKO) ---
     public function appSettings(): void {
         $this->requireRole('operator_yayasan');
@@ -6690,7 +6887,7 @@ class MasterController extends Controller {
             'kepala_sekolah',
             'guru_mapel', 'guru_diniyah', 'guru_tahfidz', 'guru_tk', 'guru_mapel_kbtk',
             'walas', 'guru_supervisor', 'tutor_siswa', 'tutor_sebaya', 'koor_tahfidz',
-            'waka_kurikulum', 'waka_kesiswaan', 'panitia_lomba', 'tata_usaha'
+            'waka_kurikulum', 'waka_kesiswaan', 'panitia_lomba', 'tata_usaha', 'sarpras'
         ];
         $inRoles = "'" . implode("','", $allowedRoleNames) . "'";
 
@@ -6748,7 +6945,7 @@ class MasterController extends Controller {
             'kepala_sekolah',
             'guru_mapel', 'guru_diniyah', 'guru_tahfidz', 'guru_tk', 'guru_mapel_kbtk',
             'walas', 'guru_supervisor', 'tutor_siswa', 'tutor_sebaya', 'koor_tahfidz',
-            'waka_kurikulum', 'waka_kesiswaan', 'panitia_lomba', 'tata_usaha'
+            'waka_kurikulum', 'waka_kesiswaan', 'panitia_lomba', 'tata_usaha', 'sarpras'
         ];
 
         if (!$emp || empty($emp['user_id']) || !$unit || !$role) {

@@ -83,9 +83,20 @@ $canRevise = in_array($role, ['direktur_pengadaan', 'operator_yayasan'], true) &
                 <?php endif; ?>
             </div>
             <div class="page-subtitle" style="color: #64748b; font-size: 13px; margin-top: 4px;">
-                Unit: <strong><?= SecurityHelper::escape($po['unit_name']) ?></strong> | Tanggal Pengajuan: <strong><?= SecurityHelper::formatTanggalIndo($po['request_date']) ?></strong> | Oleh: <strong><?= SecurityHelper::escape($po['requested_by_name']) ?></strong>
-                <?php if (!empty($deputiCcList)): ?>
+                Unit: <strong><?= SecurityHelper::escape($po['unit_name']) ?></strong>
+                <?php if (!empty($po['is_shared_building']) && !empty($sharedUnits)): ?>
+                    <span class="badge" style="background: #f0fdfa; color: #0f766e; border: 1px solid #99f6e4; font-size: 11px; margin-left: 6px;">
+                        <i class="fa-solid fa-building-user"></i> PO Gedung Bersama (<?= SecurityHelper::escape(implode(', ', array_column($sharedUnits, 'code'))) ?>)
+                    </span>
+                <?php endif; ?>
+                | Tanggal Pengajuan: <strong><?= SecurityHelper::formatTanggalIndo($po['request_date']) ?></strong> | Oleh: <strong><?= SecurityHelper::escape($po['requested_by_name']) ?></strong>
+                <?php if (!empty($po['is_shared_building']) && !empty($kepsekCcList)): ?>
+                    <br><span style="color: #0369a1;"><i class="fa-solid fa-share-nodes me-1"></i> Tembusan (CC): <strong>Kepala Sekolah (<?= SecurityHelper::escape(implode(', ', array_map(fn($k) => $k['nama'] . ' [' . $k['unit_code'] . ']', $kepsekCcList))) ?>)</strong></span>
+                <?php elseif (!empty($deputiCcList)): ?>
                     <br><span style="color: #0f766e;"><i class="fa-solid fa-share-nodes me-1"></i> Tembusan (CC): <strong>Deputi Pendidikan (<?= SecurityHelper::escape(implode(', ', array_column($deputiCcList, 'nama'))) ?>)</strong></span>
+                <?php endif; ?>
+                <?php if (!empty($po['deputi_email_sent_at'])): ?>
+                    <br><span style="color: #15803d; font-size: 12px;"><i class="fa-solid fa-envelope-circle-check me-1"></i> Email PO Gedung Bersama terkirim via SMTP Deputi ke <strong><?= SecurityHelper::escape($po['deputi_email_sent_to'] ?? '-') ?></strong> (<?= date('d/m/Y H:i', strtotime($po['deputi_email_sent_at'])) ?>)</span>
                 <?php endif; ?>
             </div>
         </div>
@@ -464,26 +475,36 @@ $canRevise = in_array($role, ['direktur_pengadaan', 'operator_yayasan'], true) &
 <?php endif; ?>
 
 <?php if ($status === 'Menunggu_Deputi_Pendidikan' && in_array($role, ['deputi_pendidikan', 'operator_yayasan'], true)): ?>
+    <?php $isSharedPo = !empty($po['is_shared_building']); ?>
     <div class="card" style="border: 2px solid #ea580c; border-radius: 12px; margin-bottom: 24px; box-shadow: 0 4px 12px rgba(234, 88, 12, 0.15);">
         <div class="card-header" style="background: #ffedd5; padding: 16px 20px; border-bottom: 1px solid #fed7aa;">
             <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: #9a3412; display: flex; align-items: center; gap: 8px;">
-                <i class="fa-solid fa-user-check"></i> Persetujuan Tambahan Non-RAPBS: Deputi Pendidikan
+                <i class="fa-solid fa-user-check"></i> <?= $isSharedPo ? 'Persetujuan PO Gedung Bersama (Multi-Unit): Deputi Pendidikan' : 'Persetujuan Tambahan Non-RAPBS: Deputi Pendidikan' ?>
             </h3>
         </div>
         <div class="card-body" style="padding: 20px;">
             <p style="margin: 0 0 16px 0; font-size: 13px; color: #7c2d12;">
-                PO ini memuat item <strong>Non-RAPBS</strong> (di luar pos anggaran RAPBS unit). Mohon persetujuan Deputi Pendidikan sebelum diteruskan ke Direktur Pendidikan.
+                <?php if ($isSharedPo): ?>
+                    PO ini merupakan pengajuan <strong>Gedung / Fasilitas Bersama (Multi-Unit)</strong> dengan beban RAPBS dibagi seimbang. Kepala Sekolah unit terdampak berstatus sebagai <strong>CC (Tembusan)</strong>.
+                <?php else: ?>
+                    PO ini memuat item <strong>Non-RAPBS</strong> (di luar pos anggaran RAPBS unit). Mohon persetujuan Deputi Pendidikan sebelum diteruskan ke Direktur Pendidikan.
+                <?php endif; ?>
             </p>
             <form method="POST" action="<?= $baseUrl ?>/sarpras/po/approve-deputi">
                 <?= $csrfField ?>
                 <input type="hidden" name="po_id" value="<?= $po['id'] ?>">
                 <div class="form-group" style="margin-bottom: 16px;">
                     <label class="form-label" style="font-weight: 600; font-size: 13px; color: #334155;">Catatan Deputi Pendidikan (Opsional):</label>
-                    <textarea name="deputi_notes" class="form-control" rows="2" placeholder="Catatan kajian kebutuhan tambahan Non-RAPBS..."></textarea>
+                    <textarea name="deputi_notes" class="form-control" rows="2" placeholder="Catatan kajian kebutuhan..."></textarea>
                 </div>
                 <div style="display: flex; gap: 10px;">
                     <button type="submit" class="btn btn-success" style="font-weight: 700; padding: 8px 20px;">
-                        <i class="fa-solid fa-check me-1"></i> Setujui Non-RAPBS &amp; Teruskan ke Direktur Pendidikan
+                        <i class="fa-solid fa-check me-1"></i>
+                        <?php if ($isSharedPo && !$hasNonRapbs): ?>
+                            Setujui PO Gedung Bersama &amp; Kirim Email via SMTP Deputi ke Direktur Pengadaan
+                        <?php else: ?>
+                            Setujui &amp; Teruskan ke Direktur Pendidikan
+                        <?php endif; ?>
                     </button>
                     <button type="button" class="btn btn-danger" onclick="document.getElementById('rejectModal').style.display='flex'">
                         <i class="fa-solid fa-ban me-1"></i> Tolak Permohonan
@@ -887,7 +908,18 @@ $canRealize = ($status === 'Disetujui') && (
                                     </span>
                                 </td>
                                 <td style="padding: 12px 14px; font-size: 12px; color: #334155;">
-                                    <?php if ($item['rapbs'] === 'YA' && !empty($item['rapbs_item_id'])): ?>
+                                    <?php if (!empty($po['is_shared_building']) && $item['rapbs'] === 'YA' && !empty($itemRapbsSplits[$item['id']])): ?>
+                                        <div style="display: flex; flex-direction: column; gap: 3px;">
+                                            <?php foreach ($itemRapbsSplits[$item['id']] as $sp):
+                                                $spAmt = ((float)($sp['actual_share'] ?? 0) > 0) ? (float)$sp['actual_share'] : (float)($sp['estimated_share'] ?? 0);
+                                            ?>
+                                                <div style="font-size: 11px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 2px 6px;">
+                                                    <strong><?= SecurityHelper::escape($sp['unit_code']) ?></strong> (Pos <?= SecurityHelper::escape($sp['rapbs_item_pos_code'] ?? $sp['rapbs_pos_code'] ?? '-') ?>):
+                                                    <span style="color: #0f766e; font-weight: 700;"><?= SecurityHelper::formatRupiah($spAmt) ?></span>
+                                                </div>
+                                            <?php endforeach; ?>
+                                        </div>
+                                    <?php elseif ($item['rapbs'] === 'YA' && !empty($item['rapbs_item_id'])): ?>
                                         <strong>Pos <?= SecurityHelper::escape($item['rapbs_item_pos_code'] ?? $item['rapbs_pos_code'] ?? '-') ?></strong>
                                         <div style="font-size: 11px; color: #64748b;"><?= SecurityHelper::escape($item['rapbs_keterangan'] ?? '-') ?></div>
                                     <?php elseif ($item['rapbs'] === 'TIDAK'): ?>

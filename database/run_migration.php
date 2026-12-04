@@ -307,4 +307,12 @@ try {
     echo "[SKIP] Migrasi kolom Dapodik students: " . $e->getMessage() . "\n";
 }
 
+// 21. Migrasi PO Gedung Bersama Multi-Unit, SMTP Deputi Tersendiri, & Aset Bersama
+try {
+    require_once __DIR__ . '/migrate_shared_po_and_deputi_smtp.php';
+    echo "[OK] Migrasi PO Gedung Bersama, SMTP Deputi, & Aset Bersama selesai.\n";
+} catch (\Throwable $e) {
+    echo "[SKIP] Migrasi PO Gedung Bersama: " . $e->getMessage() . "\n";
+}
+
 echo "=== MIGRASI SELESAI DENGAN SUKSES! ===\n";

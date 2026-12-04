@@ -168,6 +168,16 @@ $role = $access['activeRole'];
                                     <span class="badge badge-info" style="font-size: 11px;">
                                         <?= SecurityHelper::escape($o['unit_code'] ?? $o['unit_name']) ?>
                                     </span>
+                                    <?php if (!empty($o['is_shared_building'])): ?>
+                                        <div style="margin-top: 4px;">
+                                            <span class="badge" style="background: #f0fdfa; color: #0f766e; border: 1px solid #99f6e4; font-size: 10px; font-weight: 700;">
+                                                <i class="fa-solid fa-building-user"></i> Gedung Bersama<?= !empty($o['shared_unit_codes']) ? ': ' . SecurityHelper::escape($o['shared_unit_codes']) : '' ?>
+                                            </span>
+                                            <?php if ($role === 'kepala_sekolah'): ?>
+                                                <span class="badge" style="background: #eff6ff; color: #1d4ed8; font-size: 10px;">CC</span>
+                                            <?php endif; ?>
+                                        </div>
+                                    <?php endif; ?>
                                 </td>
                                 <td style="padding: 12px 18px; color: #334155; font-size: 13px; max-width: 250px;">
                                     <?= SecurityHelper::escape($o['reason']) ?>

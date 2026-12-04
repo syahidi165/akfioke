@@ -56,6 +56,10 @@ class SarprasController extends Controller {
                 'dir_pendidikan_notes'         => "TEXT NULL AFTER `approved_dir_pendidikan_at`",
                 'kepsek_email_sent_at'         => "DATETIME NULL DEFAULT NULL AFTER `approved_kepsek_at`",
                 'kepsek_email_sent_to'         => "VARCHAR(255) NULL DEFAULT NULL AFTER `kepsek_email_sent_at`",
+                'is_shared_building'           => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `needs_contractor`",
+                'shared_deputi_user_id'        => "INT(11) NULL DEFAULT NULL AFTER `is_shared_building`",
+                'deputi_email_sent_at'         => "DATETIME NULL DEFAULT NULL AFTER `kepsek_email_sent_to`",
+                'deputi_email_sent_to'         => "VARCHAR(255) NULL DEFAULT NULL AFTER `deputi_email_sent_at`",
                 'rapbs_deducted_at'            => "DATETIME NULL DEFAULT NULL AFTER `auto_stocked_at`",
                 'last_revised_at'              => "DATETIME NULL DEFAULT NULL AFTER `updated_at`",
                 'last_revised_by_user_id'      => "INT(11) NULL DEFAULT NULL AFTER `last_revised_at`",
@@ -93,6 +97,7 @@ class SarprasController extends Controller {
             }
 
             $smtpCols = [
+                'user_id'            => "INT(11) NULL DEFAULT NULL AFTER `unit_id`",
                 'scope'              => "VARCHAR(40) NOT NULL DEFAULT 'tu_penagihan' AFTER `unit_id`",
                 'po_recipient_email' => "VARCHAR(255) NULL DEFAULT NULL AFTER `from_name`",
             ];
@@ -106,6 +111,52 @@ class SarprasController extends Controller {
                     Database::execute("ALTER TABLE `smtp_settings` ADD COLUMN `{$col}` {$def}");
                 }
             }
+
+            $assetCols = [
+                'is_shared'          => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `unit_id`",
+                'shared_unit_ids'    => "VARCHAR(255) NULL DEFAULT NULL AFTER `is_shared`",
+                'shared_unit_labels' => "VARCHAR(255) NULL DEFAULT NULL AFTER `shared_unit_ids`",
+            ];
+            foreach ($assetCols as $col => $def) {
+                $exists = Database::fetch(
+                    "SELECT COUNT(*) as c FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'assets' AND COLUMN_NAME = ?",
+                    [$col]
+                );
+                if ((int)($exists['c'] ?? 0) === 0) {
+                    Database::execute("ALTER TABLE `assets` ADD COLUMN `{$col}` {$def}");
+                }
+            }
+
+            Database::execute(
+                "CREATE TABLE IF NOT EXISTS `purchase_order_shared_units` (
+                    `id` INT(11) NOT NULL AUTO_INCREMENT,
+                    `po_id` INT(11) NOT NULL,
+                    `unit_id` INT(11) NOT NULL,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (`id`),
+                    UNIQUE KEY `uq_po_shared_unit` (`po_id`, `unit_id`),
+                    KEY `idx_shared_unit` (`unit_id`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+
+            Database::execute(
+                "CREATE TABLE IF NOT EXISTS `purchase_order_item_rapbs_splits` (
+                    `id` INT(11) NOT NULL AUTO_INCREMENT,
+                    `po_id` INT(11) NOT NULL,
+                    `po_item_id` INT(11) NOT NULL,
+                    `unit_id` INT(11) NOT NULL,
+                    `rapbs_item_id` INT(11) NOT NULL,
+                    `rapbs_pos_code` VARCHAR(20) NULL DEFAULT NULL,
+                    `estimated_share` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+                    `actual_share` DECIMAL(15,2) NULL DEFAULT NULL,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (`id`),
+                    UNIQUE KEY `uq_po_item_unit_split` (`po_item_id`, `unit_id`),
+                    KEY `idx_po_split_po` (`po_id`),
+                    KEY `idx_po_split_rapbs` (`rapbs_item_id`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
 
             Database::execute(
                 "CREATE TABLE IF NOT EXISTS `purchase_order_revisions` (
@@ -394,6 +445,269 @@ class SarprasController extends Controller {
     }
 
     /**
+     * Ambil Deputi Pendidikan pembina unit & seluruh unit lain yang berada di bawah Deputi yang sama.
+     */
+    private function getSameDeputiUnits(int $unitId): array {
+        $deputis = $this->getUnitDeputis($unitId);
+        if (empty($deputis)) {
+            $u = Database::fetch("SELECT id, code, name FROM units WHERE id = ? AND is_active = 1 AND deleted_at IS NULL", [$unitId]);
+            return [
+                'deputi_user_id' => null,
+                'deputi_name'    => '',
+                'units'          => $u ? [$u] : []
+            ];
+        }
+        $dep = $deputis[0];
+        $depUserId = (int)$dep['id'];
+        $unitIds = array_map('intval', DeputiController::getDeputiUnitIds($depUserId));
+        if (empty($unitIds)) {
+            $unitIds = [$unitId];
+        }
+        $ph = implode(',', array_fill(0, count($unitIds), '?'));
+        $units = Database::fetchAll(
+            "SELECT id, code, name FROM units WHERE id IN ({$ph}) AND is_active = 1 AND deleted_at IS NULL ORDER BY id ASC",
+            $unitIds
+        );
+        return [
+            'deputi_user_id' => $depUserId,
+            'deputi_name'    => $dep['nama'] ?? 'Deputi Pendidikan',
+            'units'          => $units
+        ];
+    }
+
+    /**
+     * Bagi total nominal secara seimbang ke seluruh unit (sisa pembulatan masuk ke unit pertama).
+     */
+    private function calculateEqualShares(float $totalAmount, array $unitIds): array {
+        $unitIds = array_values(array_unique(array_map('intval', $unitIds)));
+        $count = count($unitIds);
+        if ($count <= 0) {
+            return [];
+        }
+        $totalRounded = (int)round($totalAmount);
+        $base = (int)floor($totalRounded / $count);
+        $rem = $totalRounded - ($base * $count);
+        $shares = [];
+        foreach ($unitIds as $idx => $uid) {
+            $shares[$uid] = (float)($base + ($idx === 0 ? $rem : 0));
+        }
+        return $shares;
+    }
+
+    private function getSharedPoUnits(int $poId): array {
+        return Database::fetchAll(
+            "SELECT u.id, u.code, u.name
+             FROM purchase_order_shared_units posu
+             JOIN units u ON posu.unit_id = u.id
+             WHERE posu.po_id = ?
+             ORDER BY u.id ASC",
+            [$poId]
+        );
+    }
+
+    private function getSharedPoItemSplits(int $poId): array {
+        $rows = Database::fetchAll(
+            "SELECT s.*, u.code as unit_code, u.name as unit_name,
+                    ri.pos_code as rapbs_item_pos_code, ri.keterangan as rapbs_keterangan,
+                    ri.plan_amount as rapbs_plan_amount, ri.real_amount as rapbs_real_amount
+             FROM purchase_order_item_rapbs_splits s
+             JOIN units u ON s.unit_id = u.id
+             LEFT JOIN rapbs_items ri ON s.rapbs_item_id = ri.id
+             WHERE s.po_id = ?
+             ORDER BY s.po_item_id ASC, u.id ASC",
+            [$poId]
+        );
+        $grouped = [];
+        foreach ($rows as $r) {
+            $grouped[(int)$r['po_item_id']][] = $r;
+        }
+        return $grouped;
+    }
+
+    private function getKepsekCcForUnits(array $unitIds): array {
+        $unitIds = array_values(array_unique(array_filter(array_map('intval', $unitIds))));
+        if (empty($unitIds)) {
+            return [];
+        }
+        $ph = implode(',', array_fill(0, count($unitIds), '?'));
+        return Database::fetchAll(
+            "SELECT DISTINCT u.id as user_id, COALESCE(e.nama, u.full_name, u.username) as nama,
+                    un.id as unit_id, un.code as unit_code, un.name as unit_name
+             FROM users u
+             JOIN user_roles ur ON u.id = ur.user_id
+             JOIN roles r ON ur.role_id = r.id AND r.name = 'kepala_sekolah'
+             LEFT JOIN employees e ON e.user_id = u.id AND e.is_deleted = 0
+             JOIN units un ON un.id = CASE WHEN COALESCE(ur.unit_id, 0) > 0 THEN ur.unit_id ELSE u.unit_id END
+             WHERE u.is_active = 1
+               AND (CASE WHEN COALESCE(ur.unit_id, 0) > 0 THEN ur.unit_id ELSE u.unit_id END) IN ({$ph})
+             ORDER BY un.id ASC, nama ASC",
+            $unitIds
+        );
+    }
+
+    private function notifySharedPoKepsekCc(array $unitIds, int $poId, string $poNumber, string $stageTitle, string $message, string $type = 'info'): void {
+        $kepseks = $this->getKepsekCcForUnits($unitIds);
+        foreach ($kepseks as $ks) {
+            Notification::send(
+                (int)$ks['user_id'],
+                "[CC PO Gedung Bersama] {$poNumber} — {$stageTitle}",
+                $message,
+                $type,
+                '/sarpras/po/detail/' . $poId
+            );
+        }
+    }
+
+    private function sendPoEmailToDirPengadaanFromDeputi(array $po, array $items, int $deputiUserId, array $sharedUnits = []): array {
+        $smtp = Database::fetch(
+            "SELECT * FROM smtp_settings WHERE scope = 'deputi_pendidikan' AND user_id = ? LIMIT 1",
+            [$deputiUserId]
+        );
+        if (!$smtp || empty($smtp['host']) || empty($smtp['username'])) {
+            return ['sent' => false, 'error' => 'SMTP Deputi Pendidikan belum dikonfigurasi di menu Pengaturan SMTP Deputi.'];
+        }
+
+        $recipients = [];
+        try {
+            $dirUsers = Database::fetchAll(
+                "SELECT DISTINCT COALESCE(NULLIF(u.email,''), NULLIF(e.email,'')) as email
+                 FROM users u
+                 JOIN user_roles ur ON u.id = ur.user_id
+                 JOIN roles r ON ur.role_id = r.id
+                 LEFT JOIN employees e ON e.user_id = u.id
+                 WHERE r.name = 'direktur_pengadaan' AND u.is_active = 1"
+            );
+            foreach ($dirUsers as $du) {
+                $em = trim((string)($du['email'] ?? ''));
+                if ($em !== '' && filter_var($em, FILTER_VALIDATE_EMAIL)) {
+                    $recipients[strtolower($em)] = $em;
+                }
+            }
+        } catch (\Throwable $e) {
+            // Abaikan
+        }
+
+        $overrideRaw = trim((string)($smtp['po_recipient_email'] ?? ''));
+        if ($overrideRaw !== '') {
+            $parts = preg_split('/[,;\s]+/', $overrideRaw);
+            foreach ($parts as $p) {
+                $em = trim($p);
+                if ($em !== '' && filter_var($em, FILTER_VALIDATE_EMAIL)) {
+                    $recipients[strtolower($em)] = $em;
+                }
+            }
+        }
+
+        if (empty($recipients)) {
+            return ['sent' => false, 'error' => 'Email tujuan Direktur Pengadaan belum tersedia (isi email akun direktur_pengadaan atau Email Tujuan di Pengaturan SMTP Deputi).'];
+        }
+
+        $unitLabels = !empty($sharedUnits)
+            ? implode(', ', array_map(fn($u) => $u['code'] ?? $u['name'], $sharedUnits))
+            : ($po['unit_name'] ?? 'Multi-Unit');
+        $poUrl = Auth::baseUrl() . '/sarpras/po/detail/' . (int)$po['id'];
+
+        $rowsHtml = '';
+        $grandEst = 0.0;
+        foreach ($items as $it) {
+            $qty = (int)($it['quantity_ordered'] ?? 1);
+            $estUnit = (float)($it['estimated_unit_price'] ?? 0);
+            $estTot = (float)($it['estimated_total_price'] ?? ($qty * $estUnit));
+            $grandEst += $estTot;
+            $posLabel = ($it['rapbs'] === 'YA') ? 'RAPBS Split Seimbang (' . htmlspecialchars($unitLabels) . ')' : 'Non-RAPBS (Disetujui)';
+            $rowsHtml .= '<tr>'
+                . '<td style="padding:6px;border:1px solid #cbd5e1;text-align:center;">' . (int)$it['item_no'] . '</td>'
+                . '<td style="padding:6px;border:1px solid #cbd5e1;">' . htmlspecialchars((string)$it['description']) . '</td>'
+                . '<td style="padding:6px;border:1px solid #cbd5e1;text-align:center;">' . $qty . ' ' . htmlspecialchars((string)$it['unit_of_measure']) . '</td>'
+                . '<td style="padding:6px;border:1px solid #cbd5e1;">' . $posLabel . '</td>'
+                . '<td style="padding:6px;border:1px solid #cbd5e1;text-align:right;">Rp ' . number_format($estTot, 0, ',', '.') . '</td>'
+                . '</tr>';
+        }
+
+        $htmlBody = '
+            <div style="font-family:Arial,sans-serif;color:#1e293b;max-width:720px;margin:0 auto;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;">
+                <div style="background:#0f766e;color:#ffffff;padding:16px 20px;">
+                    <h2 style="margin:0;font-size:18px;">Pengajuan PO Gedung Bersama (Multi-Unit) Menunggu Pengadaan</h2>
+                    <div style="font-size:13px;opacity:0.9;margin-top:4px;">Unit Terdampak: ' . htmlspecialchars($unitLabels) . ' — Ref: ' . htmlspecialchars((string)$po['po_number']) . '</div>
+                </div>
+                <div style="padding:20px;">
+                    <p style="margin-top:0;">Assalamu\'alaikum Warahmatullahi Wabarakatuh,</p>
+                    <p>Pengajuan <strong>PO Gedung Bersama (Multi-Unit)</strong> berikut telah disetujui oleh <strong>Deputi Pendidikan</strong> (dengan Kepala Sekolah unit terkait sebagai CC) dan diteruskan ke Direktur Pengadaan:</p>
+                    <table style="width:100%;border-collapse:collapse;font-size:13px;margin:12px 0;">
+                        <thead><tr style="background:#f1f5f9;">
+                            <th style="padding:6px;border:1px solid #cbd5e1;">No</th>
+                            <th style="padding:6px;border:1px solid #cbd5e1;text-align:left;">Barang / Jasa</th>
+                            <th style="padding:6px;border:1px solid #cbd5e1;">Qty</th>
+                            <th style="padding:6px;border:1px solid #cbd5e1;text-align:left;">Pembebanan</th>
+                            <th style="padding:6px;border:1px solid #cbd5e1;text-align:right;">Estimasi Total</th>
+                        </tr></thead>
+                        <tbody>' . $rowsHtml . '</tbody>
+                        <tfoot><tr>
+                            <th colspan="4" style="padding:6px;border:1px solid #cbd5e1;text-align:right;">Total Estimasi</th>
+                            <th style="padding:6px;border:1px solid #cbd5e1;text-align:right;">Rp ' . number_format($grandEst, 0, ',', '.') . '</th>
+                        </tr></tfoot>
+                    </table>
+                    <p style="margin-top:16px;"><a href="' . htmlspecialchars($poUrl) . '" style="display:inline-block;background:#0f766e;color:#ffffff;padding:10px 18px;text-decoration:none;border-radius:6px;font-weight:bold;">Buka Detail PO di Sistem</a></p>
+                </div>
+            </div>';
+
+        $mail = new PHPMailer(true);
+        try {
+            $mail->isSMTP();
+            $mail->Host       = trim($smtp['host']);
+            $mail->SMTPAuth   = true;
+            $mail->Username   = trim($smtp['username']);
+            $mail->Password   = SecurityHelper::decrypt($smtp['password']) ?: ($smtp['password'] ?? '');
+            $mail->Timeout    = 25;
+            $mail->CharSet    = 'UTF-8';
+
+            $port = (int)($smtp['port'] ?: 587);
+            $enc  = strtolower(trim($smtp['encryption'] ?? ''));
+            if ($enc === 'ssl' || $port === 465) {
+                $mail->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
+                $mail->Port       = $port ?: 465;
+            } elseif ($enc === 'tls' || $port === 587) {
+                $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
+                $mail->Port       = $port ?: 587;
+            } else {
+                $mail->SMTPSecure  = false;
+                $mail->SMTPAutoTLS = false;
+                $mail->Port        = $port ?: 25;
+            }
+
+            $mail->SMTPOptions = [
+                'ssl' => [
+                    'verify_peer'       => false,
+                    'verify_peer_name'  => false,
+                    'allow_self_signed' => true,
+                ]
+            ];
+
+            $fromEmail = trim($smtp['from_email'] ?: $smtp['username']);
+            $fromName  = trim($smtp['from_name'] ?: 'Deputi Pendidikan');
+            $mail->setFrom($fromEmail, $fromName);
+            foreach ($recipients as $em) {
+                $mail->addAddress($em);
+            }
+            $mail->isHTML(true);
+            $mail->Subject = '[PO Gedung Bersama] ' . $po['po_number'] . ' (' . $unitLabels . ') — Menunggu Pengadaan';
+            $mail->Body    = $htmlBody;
+            $mail->send();
+
+            $sentTo = implode(', ', array_values($recipients));
+            Database::execute(
+                "UPDATE purchase_orders SET deputi_email_sent_at = NOW(), deputi_email_sent_to = ? WHERE id = ?",
+                [$sentTo, (int)$po['id']]
+            );
+            AuditLog::log('SEND_PO_EMAIL_DEPUTI_PENGADAAN', 'purchase_orders', (int)$po['id'], null, ['to' => $sentTo]);
+            return ['sent' => true, 'to' => $sentTo];
+        } catch (\Throwable $e) {
+            $err = !empty($mail->ErrorInfo) ? $mail->ErrorInfo : $e->getMessage();
+            return ['sent' => false, 'error' => $err];
+        }
+    }
+
+    /**
      * Kirim notifikasi CC otomatis ke Deputi Pendidikan pembina unit pada setiap tahap PO.
      */
     private function notifyDeputiPoCc(int $unitId, int $poId, string $poNumber, string $stageTitle, string $message, string $type = 'info'): void {
@@ -541,21 +855,55 @@ class SarprasController extends Controller {
     // 2. DATA ASET SEKOLAH (PENDATAAN, FILTER, IMPORT, EXPORT)
     // =========================================================================
     public function assets(): void {
+        $this->ensurePoEnhancementSchema();
         $access = $this->checkSarprasAccess();
         $isYayasan = $access['isYayasan'];
-        $userUnitId = $access['unitId'];
+        $activeRole = $access['activeRole'];
+        $userUnitId = (int)$access['unitId'];
+        $isGlobalInventory = in_array($activeRole, ['operator_yayasan', 'direktur_pengadaan', 'direktur_sarpras', 'direktur_pendidikan'], true);
+
+        $deputiUnitIds = [];
+        if ($activeRole === 'deputi_pendidikan') {
+            $deputiUnitIds = array_map('intval', DeputiController::getDeputiUnitIds((int)Auth::id()));
+        }
 
         $unitFilter = $isYayasan ? (isset($_GET['unit_id']) && $_GET['unit_id'] !== '' ? (int)$_GET['unit_id'] : null) : $userUnitId;
+        if ($activeRole === 'deputi_pendidikan' && $unitFilter !== null && !in_array($unitFilter, $deputiUnitIds, true)) {
+            $unitFilter = null;
+        }
         $categoryFilter = isset($_GET['category_id']) && $_GET['category_id'] !== '' ? (int)$_GET['category_id'] : null;
         $conditionFilter = trim($_GET['condition'] ?? '');
-        $statusFilter = trim($_GET['status'] ?? 'Aktif'); // default hanya aset aktif
+        $statusFilter = trim($_GET['status'] ?? 'Aktif');
+        $assetScopeFilter = trim($_GET['asset_scope'] ?? '');
 
         $where = ["1=1"];
         $params = [];
 
+        if ($activeRole === 'deputi_pendidikan') {
+            if (empty($deputiUnitIds)) {
+                $where[] = "1=0";
+            } else {
+                $ph = implode(',', array_fill(0, count($deputiUnitIds), '?'));
+                $sharedConds = [];
+                $sharedParams = [];
+                foreach ($deputiUnitIds as $duid) {
+                    $sharedConds[] = "FIND_IN_SET(?, a.shared_unit_ids)";
+                    $sharedParams[] = (string)$duid;
+                }
+                $where[] = "(a.unit_id IN ({$ph}) OR (a.is_shared = 1 AND (" . implode(' OR ', $sharedConds) . ")))";
+                foreach ($deputiUnitIds as $duid) {
+                    $params[] = $duid;
+                }
+                foreach ($sharedParams as $sp) {
+                    $params[] = $sp;
+                }
+            }
+        }
+
         if ($unitFilter !== null) {
-            $where[] = "a.unit_id = ?";
+            $where[] = "(a.unit_id = ? OR (a.is_shared = 1 AND FIND_IN_SET(?, a.shared_unit_ids)))";
             $params[] = $unitFilter;
+            $params[] = (string)$unitFilter;
         }
         if ($categoryFilter !== null) {
             $where[] = "a.category_id = ?";
@@ -568,6 +916,11 @@ class SarprasController extends Controller {
         if (!empty($statusFilter)) {
             $where[] = "a.status = ?";
             $params[] = $statusFilter;
+        }
+        if ($assetScopeFilter === 'unit_only') {
+            $where[] = "COALESCE(a.is_shared, 0) = 0";
+        } elseif ($assetScopeFilter === 'shared_only') {
+            $where[] = "COALESCE(a.is_shared, 0) = 1";
         }
 
         $whereClause = implode(" AND ", $where);
@@ -583,36 +936,73 @@ class SarprasController extends Controller {
             $params
         );
 
+        // Hitung statistik nilai aset terpisah: Aset Unit (is_shared = 0) vs Aset Bersama Gedung (is_shared = 1)
+        $unitAssetCount = 0;
+        $unitAssetTotalValue = 0.0;
+        $sharedAssetCount = 0;
+        $sharedAssetTotalValue = 0.0;
+        foreach ($assets as $ast) {
+            $val = (float)($ast['price'] ?? 0) * max(1, (int)($ast['quantity'] ?? 1));
+            if (!empty($ast['is_shared'])) {
+                $sharedAssetCount++;
+                $sharedAssetTotalValue += $val;
+            } else {
+                $unitAssetCount++;
+                $unitAssetTotalValue += $val;
+            }
+        }
+
         $categories = Database::fetchAll("SELECT * FROM asset_categories ORDER BY name ASC");
-        $units = Database::fetchAll("SELECT * FROM units ORDER BY id ASC");
-        
+        if ($activeRole === 'deputi_pendidikan') {
+            if (empty($deputiUnitIds)) {
+                $units = [];
+            } else {
+                $ph = implode(',', array_fill(0, count($deputiUnitIds), '?'));
+                $units = Database::fetchAll("SELECT * FROM units WHERE id IN ({$ph}) ORDER BY id ASC", $deputiUnitIds);
+            }
+        } else {
+            $units = Database::fetchAll("SELECT * FROM units ORDER BY id ASC");
+        }
+
         // Employees for dropdown pemegang
         $empWhere = ($unitFilter !== null) ? "WHERE (unit_id = ? OR unit_id IS NULL) AND is_deleted = 0" : "WHERE is_deleted = 0";
         $empParams = ($unitFilter !== null) ? [$unitFilter] : [];
         $employees = Database::fetchAll("SELECT id, nipy, nama, level_posisi FROM employees {$empWhere} ORDER BY nama ASC", $empParams);
 
         $this->view('sarpras/assets', [
-            'pageTitle'       => 'Daftar Aset & Inventaris Sekolah',
-            'assets'          => $assets,
-            'categories'      => $categories,
-            'units'           => $units,
-            'employees'       => $employees,
-            'access'          => $access,
-            'selectedUnit'    => $unitFilter,
-            'selectedCat'     => $categoryFilter,
-            'selectedCond'    => $conditionFilter,
-            'selectedStatus'  => $statusFilter
+            'pageTitle'             => $isGlobalInventory ? 'Inventaris Aset Seluruh Yayasan' : 'Daftar Aset & Inventaris Sekolah',
+            'assets'                => $assets,
+            'categories'            => $categories,
+            'units'                 => $units,
+            'employees'             => $employees,
+            'access'                => $access,
+            'isGlobalInventory'     => $isGlobalInventory,
+            'selectedUnit'          => $unitFilter,
+            'selectedCat'           => $categoryFilter,
+            'selectedCond'          => $conditionFilter,
+            'selectedStatus'        => $statusFilter,
+            'assetScopeFilter'      => $assetScopeFilter,
+            'unitAssetCount'        => $unitAssetCount,
+            'unitAssetTotalValue'   => $unitAssetTotalValue,
+            'sharedAssetCount'      => $sharedAssetCount,
+            'sharedAssetTotalValue' => $sharedAssetTotalValue
         ]);
     }
 
     public function saveAsset(): void {
+        $this->ensurePoEnhancementSchema();
         $access = $this->checkSarprasAccess();
+        if (!in_array($access['activeRole'], ['sarpras', 'operator_yayasan', 'direktur_sarpras'], true)) {
+            $this->setFlash('danger', 'Akses ditolak: Anda tidak berwenang mengelola data aset.');
+            $this->redirect(Auth::baseUrl() . '/sarpras/assets');
+            return;
+        }
         $id = (int)($_POST['id'] ?? 0);
         $assetCode = trim($_POST['asset_code'] ?? '');
         $name = trim($_POST['name'] ?? '');
         $categoryId = (int)($_POST['category_id'] ?? 0);
         $purchaseDate = trim($_POST['purchase_date'] ?? date('Y-m-d'));
-        $unitId = $access['isYayasan'] ? (int)($_POST['unit_id'] ?? $access['unitId']) : $access['unitId'];
+        $unitId = $access['isYayasan'] ? (int)($_POST['unit_id'] ?? $access['unitId']) : (int)$access['unitId'];
         $conditionStatus = trim($_POST['condition_status'] ?? 'Baik');
         $userHolderId = !empty($_POST['user_holder_id']) ? (int)$_POST['user_holder_id'] : null;
         $userHolderName = trim($_POST['user_holder_name'] ?? '');
@@ -697,7 +1087,13 @@ class SarprasController extends Controller {
     }
 
     public function deleteAsset(): void {
+        $this->ensurePoEnhancementSchema();
         $access = $this->checkSarprasAccess();
+        if (!in_array($access['activeRole'], ['sarpras', 'operator_yayasan', 'direktur_sarpras'], true)) {
+            $this->setFlash('danger', 'Akses ditolak: Anda tidak berwenang menghapus data aset.');
+            $this->redirect(Auth::baseUrl() . '/sarpras/assets');
+            return;
+        }
         $id = (int)($_POST['id'] ?? 0);
 
         if ($id > 0) {
@@ -970,14 +1366,34 @@ class SarprasController extends Controller {
 
     // --- EKSPOR DATA ASET KE EXCEL ---
     public function exportAssets(): void {
+        $this->ensurePoEnhancementSchema();
         $access = $this->checkSarprasAccess();
-        $unitFilter = $access['isYayasan'] ? (isset($_GET['unit_id']) && $_GET['unit_id'] !== '' ? (int)$_GET['unit_id'] : null) : $access['unitId'];
+        $unitFilter = $access['isYayasan'] ? (isset($_GET['unit_id']) && $_GET['unit_id'] !== '' ? (int)$_GET['unit_id'] : null) : (int)$access['unitId'];
+        $assetScopeFilter = trim($_GET['asset_scope'] ?? '');
 
         $where = ["1=1"];
         $params = [];
+        if ($access['activeRole'] === 'deputi_pendidikan') {
+            $deputiUnitIds = array_map('intval', DeputiController::getDeputiUnitIds((int)Auth::id()));
+            if (empty($deputiUnitIds)) {
+                $where[] = "1=0";
+            } else {
+                $ph = implode(',', array_fill(0, count($deputiUnitIds), '?'));
+                $where[] = "a.unit_id IN ({$ph})";
+                foreach ($deputiUnitIds as $duid) {
+                    $params[] = $duid;
+                }
+            }
+        }
         if ($unitFilter !== null) {
-            $where[] = "a.unit_id = ?";
+            $where[] = "(a.unit_id = ? OR (a.is_shared = 1 AND FIND_IN_SET(?, a.shared_unit_ids)))";
             $params[] = $unitFilter;
+            $params[] = (string)$unitFilter;
+        }
+        if ($assetScopeFilter === 'unit_only') {
+            $where[] = "COALESCE(a.is_shared, 0) = 0";
+        } elseif ($assetScopeFilter === 'shared_only') {
+            $where[] = "COALESCE(a.is_shared, 0) = 1";
         }
 
         $whereClause = implode(" AND ", $where);
@@ -1061,19 +1477,28 @@ class SarprasController extends Controller {
 
         if ($activeRole === 'deputi_pendidikan') {
             if (empty($deputiUnitIds)) {
-                $where[] = "1=0";
+                $where[] = "po.shared_deputi_user_id = ?";
+                $params[] = (int)Auth::id();
             } else {
                 $ph = implode(',', array_fill(0, count($deputiUnitIds), '?'));
-                $where[] = "po.unit_id IN ({$ph})";
+                $where[] = "(po.unit_id IN ({$ph}) OR po.shared_deputi_user_id = ?)";
                 foreach ($deputiUnitIds as $duid) {
                     $params[] = $duid;
                 }
+                $params[] = (int)Auth::id();
             }
         }
 
         if ($unitFilter !== null) {
-            $where[] = "po.unit_id = ?";
-            $params[] = $unitFilter;
+            if ($isYayasan) {
+                $where[] = "(po.unit_id = ? OR EXISTS (SELECT 1 FROM purchase_order_shared_units posu WHERE posu.po_id = po.id AND posu.unit_id = ?))";
+                $params[] = $unitFilter;
+                $params[] = $unitFilter;
+            } else {
+                $where[] = "(po.unit_id = ? OR (po.is_shared_building = 1 AND EXISTS (SELECT 1 FROM purchase_order_shared_units posu WHERE posu.po_id = po.id AND posu.unit_id = ?)))";
+                $params[] = $unitFilter;
+                $params[] = $unitFilter;
+            }
         }
         if (!empty($statusFilter)) {
             $where[] = "po.status = ?";
@@ -1091,7 +1516,11 @@ class SarprasController extends Controller {
         $orders = Database::fetchAll(
             "SELECT po.*, u.name as unit_name, u.code as unit_code,
                     COUNT(poi.id) as total_items,
-                    SUM(poi.quantity_ordered) as total_ordered_qty
+                    SUM(poi.quantity_ordered) as total_ordered_qty,
+                    (SELECT GROUP_CONCAT(u2.code ORDER BY u2.id ASC SEPARATOR ', ')
+                     FROM purchase_order_shared_units posu2
+                     JOIN units u2 ON posu2.unit_id = u2.id
+                     WHERE posu2.po_id = po.id) as shared_unit_codes
              FROM purchase_orders po
              LEFT JOIN units u ON po.unit_id = u.id
              LEFT JOIN purchase_order_items poi ON po.id = poi.po_id
@@ -1244,18 +1673,25 @@ class SarprasController extends Controller {
         $myText = $mName . date('Y');
         $suggestedRef = "REQ/{$uCode}/{$myText}";
 
+        $sameDeputiByUnit = [];
+        foreach ($units as $u) {
+            $uid = (int)$u['id'];
+            $sameDeputiByUnit[$uid] = $this->getSameDeputiUnits($uid);
+        }
+
         $this->view('sarpras/po_create', [
-            'pageTitle'       => 'Buat Formulir Permintaan Barang (PO)',
-            'unit'            => $unit,
-            'units'           => $units,
-            'categories'      => $categories,
-            'suggestedRef'    => $suggestedRef,
-            'access'          => $access,
-            'assetsByUnit'    => $assetsByUnit,
-            'locationsByUnit' => $locationsByUnit,
-            'subUnitsByUnit'  => $subUnitsByUnit,
-            'rapbsByUnit'     => $rapbsByUnit,
-            'galleryByUnit'   => $galleryByUnit
+            'pageTitle'        => 'Buat Formulir Permintaan Barang (PO)',
+            'unit'             => $unit,
+            'units'            => $units,
+            'categories'       => $categories,
+            'suggestedRef'     => $suggestedRef,
+            'access'           => $access,
+            'assetsByUnit'     => $assetsByUnit,
+            'locationsByUnit'  => $locationsByUnit,
+            'subUnitsByUnit'   => $subUnitsByUnit,
+            'rapbsByUnit'      => $rapbsByUnit,
+            'galleryByUnit'    => $galleryByUnit,
+            'sameDeputiByUnit' => $sameDeputiByUnit
         ]);
     }
 
@@ -1647,6 +2083,34 @@ class SarprasController extends Controller {
         }
         $specialNotes = trim($_POST['special_notes'] ?? '');
         $needsContractor = !empty($_POST['needs_contractor']) ? 1 : 0;
+        $isSharedBuilding = !empty($_POST['is_shared_building']) ? 1 : 0;
+        $sharedUnitIdsRaw = $_POST['shared_unit_ids'] ?? [];
+        if (!is_array($sharedUnitIdsRaw)) {
+            $sharedUnitIdsRaw = [];
+        }
+        $sharedUnitIds = array_values(array_unique(array_filter(array_map('intval', $sharedUnitIdsRaw))));
+        $sharedDeputiUserId = null;
+
+        if ($isSharedBuilding === 1) {
+            if (!in_array($unitId, $sharedUnitIds, true)) {
+                array_unshift($sharedUnitIds, $unitId);
+            }
+            if (count($sharedUnitIds) < 2) {
+                $this->setFlash('danger', 'PO Gedung Bersama (Multi-Unit) wajib memilih minimal 2 unit sekolah terdampak.');
+                $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
+                return;
+            }
+            $deputiInfo = $this->getSameDeputiUnits($unitId);
+            $sharedDeputiUserId = $deputiInfo['deputi_user_id'] ?? null;
+            $allowedDeputiUnitIds = array_map(fn($u) => (int)$u['id'], $deputiInfo['units'] ?? []);
+            foreach ($sharedUnitIds as $suid) {
+                if (!in_array($suid, $allowedDeputiUnitIds, true)) {
+                    $this->setFlash('danger', 'PO Gedung Bersama hanya diperbolehkan untuk unit-unit yang berada di bawah Deputi Pendidikan yang sama.');
+                    $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
+                    return;
+                }
+            }
+        }
 
         if (
             empty($poNumber) ||
@@ -1745,33 +2209,84 @@ class SarprasController extends Controller {
             $estTotal = $qtyVal * $estPriceVal;
             $estimatedGrandTotal += $estTotal;
             $rapbsPosCode = null;
+            $itemSharedSplits = [];
 
             if ($rapbsVal === 'YA') {
-                if ($rapbsItemIdVal <= 0) {
-                    $this->setFlash('danger', "Baris item ke-{$rowNumber} bertanda RAPBS = YA: wajib memilih Pos/Item RAPBS unit.");
-                    $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
-                    return;
+                if ($isSharedBuilding === 1) {
+                    $sharedMapInput = $_POST['shared_rapbs_item_id'][$i] ?? [];
+                    $shares = $this->calculateEqualShares($estTotal, $sharedUnitIds);
+                    $posCodesSummary = [];
+                    foreach ($sharedUnitIds as $suid) {
+                        $sRapbsId = (int)($sharedMapInput[$suid] ?? 0);
+                        if ($sRapbsId <= 0) {
+                            $this->setFlash('danger', "Baris item ke-{$rowNumber} (PO Gedung Bersama): wajib memilih Pos/Item RAPBS untuk setiap unit terdampak.");
+                            $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
+                            return;
+                        }
+                        $rapbsRow = Database::fetch(
+                            "SELECT ri.id, ri.pos_code, ri.keterangan, ri.plan_amount, ri.real_amount, u.code as unit_code, u.name as unit_name
+                             FROM rapbs_items ri
+                             JOIN rapbs_headers rh ON ri.header_id = rh.id
+                             JOIN units u ON rh.unit_id = u.id
+                             WHERE ri.id = ? AND rh.unit_id = ? AND rh.academic_year_id = ?",
+                            [$sRapbsId, $suid, $taId]
+                        );
+                        if (!$rapbsRow) {
+                            $this->setFlash('danger', "Baris item ke-{$rowNumber}: Pos/Item RAPBS salah satu unit tidak valid untuk tahun ajaran aktif.");
+                            $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
+                            return;
+                        }
+                        $shareAmt = (float)($shares[$suid] ?? 0);
+                        $posCodesSummary[] = $rapbsRow['unit_code'] . ':' . $rapbsRow['pos_code'];
+                        if ($suid === $unitId) {
+                            $rapbsItemIdVal = $sRapbsId;
+                            $rapbsPosCode = $rapbsRow['pos_code'];
+                        }
+                        $itemSharedSplits[] = [
+                            'unit_id'         => $suid,
+                            'rapbs_item_id'   => $sRapbsId,
+                            'rapbs_pos_code'  => $rapbsRow['pos_code'],
+                            'estimated_share' => $shareAmt,
+                        ];
+                        if (!isset($rapbsRequestedTotals[$sRapbsId])) {
+                            $rapbsRequestedTotals[$sRapbsId] = [
+                                'row'       => $rapbsRow,
+                                'requested' => 0.0,
+                            ];
+                        }
+                        $rapbsRequestedTotals[$sRapbsId]['requested'] += $shareAmt;
+                    }
+                    if ($rapbsPosCode === null && !empty($itemSharedSplits)) {
+                        $rapbsPosCode = $itemSharedSplits[0]['rapbs_pos_code'];
+                    }
+                } else {
+                    if ($rapbsItemIdVal <= 0) {
+                        $this->setFlash('danger', "Baris item ke-{$rowNumber} bertanda RAPBS = YA: wajib memilih Pos/Item RAPBS unit.");
+                        $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
+                        return;
+                    }
+                    $rapbsRow = Database::fetch(
+                        "SELECT ri.id, ri.pos_code, ri.keterangan, ri.plan_amount, ri.real_amount, u.code as unit_code, u.name as unit_name
+                         FROM rapbs_items ri
+                         JOIN rapbs_headers rh ON ri.header_id = rh.id
+                         JOIN units u ON rh.unit_id = u.id
+                         WHERE ri.id = ? AND rh.unit_id = ? AND rh.academic_year_id = ?",
+                        [$rapbsItemIdVal, $unitId, $taId]
+                    );
+                    if (!$rapbsRow) {
+                        $this->setFlash('danger', "Baris item ke-{$rowNumber}: Pos/Item RAPBS yang dipilih tidak valid untuk unit & tahun ajaran aktif.");
+                        $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
+                        return;
+                    }
+                    $rapbsPosCode = $rapbsRow['pos_code'];
+                    if (!isset($rapbsRequestedTotals[$rapbsItemIdVal])) {
+                        $rapbsRequestedTotals[$rapbsItemIdVal] = [
+                            'row'       => $rapbsRow,
+                            'requested' => 0.0,
+                        ];
+                    }
+                    $rapbsRequestedTotals[$rapbsItemIdVal]['requested'] += $estTotal;
                 }
-                $rapbsRow = Database::fetch(
-                    "SELECT ri.id, ri.pos_code, ri.keterangan, ri.plan_amount, ri.real_amount
-                     FROM rapbs_items ri
-                     JOIN rapbs_headers rh ON ri.header_id = rh.id
-                     WHERE ri.id = ? AND rh.unit_id = ? AND rh.academic_year_id = ?",
-                    [$rapbsItemIdVal, $unitId, $taId]
-                );
-                if (!$rapbsRow) {
-                    $this->setFlash('danger', "Baris item ke-{$rowNumber}: Pos/Item RAPBS yang dipilih tidak valid untuk unit & tahun ajaran aktif.");
-                    $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
-                    return;
-                }
-                $rapbsPosCode = $rapbsRow['pos_code'];
-                if (!isset($rapbsRequestedTotals[$rapbsItemIdVal])) {
-                    $rapbsRequestedTotals[$rapbsItemIdVal] = [
-                        'row'       => $rapbsRow,
-                        'requested' => 0.0,
-                    ];
-                }
-                $rapbsRequestedTotals[$rapbsItemIdVal]['requested'] += $estTotal;
             } else {
                 $hasNonRapbs = 1;
                 $rapbsItemIdVal = null;
@@ -1795,6 +2310,7 @@ class SarprasController extends Controller {
                 'is_consumable'         => $isConsVal,
                 'category_id'           => $catIdVal,
                 'gallery_photo_path'    => $selectedGalleryPath,
+                'shared_splits'         => $itemSharedSplits,
             ];
             $rowNumber++;
         }
@@ -1805,11 +2321,12 @@ class SarprasController extends Controller {
             $remaining = (float)$rRow['plan_amount'] - (float)$rRow['real_amount'];
             $reqTotal = (float)$rData['requested'];
             if ($reqTotal > $remaining + 0.01) {
+                $uLabel = !empty($rRow['unit_code']) ? " ({$rRow['unit_code']})" : '';
                 $this->setFlash(
                     'danger',
-                    "OVER BUDGET! Pengajuan pada Pos {$rRow['pos_code']} ({$rRow['keterangan']}) sebesar Rp "
+                    "OVER BUDGET! Pengajuan pada Pos {$rRow['pos_code']} ({$rRow['keterangan']}){$uLabel} sebesar Rp "
                     . number_format($reqTotal, 0, ',', '.')
-                    . " melebihi sisa anggaran RAPBS unit (Rp " . number_format(max(0, $remaining), 0, ',', '.') . "). Pengajuan tidak dapat diproses."
+                    . " melebihi sisa anggaran RAPBS unit (Rp " . number_format(max(0, $remaining), 0, ',', '.') . "). Pengajuan diblokir hingga unit merevisi RAPBS."
                 );
                 $this->redirect(Auth::baseUrl() . '/sarpras/po/create');
                 return;
@@ -1825,16 +2342,26 @@ class SarprasController extends Controller {
         $user = Auth::user();
         $employee = Database::fetch("SELECT nama FROM employees WHERE user_id = ?", [Auth::id()]);
         $requestedByName = $employee['nama'] ?? ($user['full_name'] ?? 'Sarpras Unit');
+        $initialStatus = ($isSharedBuilding === 1) ? 'Menunggu_Deputi_Pendidikan' : 'Menunggu_Kepsek';
 
         Database::execute(
             "INSERT INTO purchase_orders (po_number, unit_id, academic_year_id, created_by_user_id, request_date, po_category, reason, 
-             procurement_division, delivery_date, delivery_location, special_notes, needs_contractor, has_non_rapbs, estimated_grand_total,
+             procurement_division, delivery_date, delivery_location, special_notes, needs_contractor, is_shared_building, shared_deputi_user_id, has_non_rapbs, estimated_grand_total,
              status, requested_by_name, requested_by_title, requested_at) 
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Menunggu_Kepsek', ?, 'Sarpras', NOW())",
-            [$poNumber, $unitId, $taId, Auth::id(), $requestDate, $poCategory, $reason, $procurementDivision, $deliveryDate, $deliveryLocation, $specialNotes, $needsContractor, $hasNonRapbs, $estimatedGrandTotal, $requestedByName]
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Sarpras', NOW())",
+            [$poNumber, $unitId, $taId, Auth::id(), $requestDate, $poCategory, $reason, $procurementDivision, $deliveryDate, $deliveryLocation, $specialNotes, $needsContractor, $isSharedBuilding, $sharedDeputiUserId, $hasNonRapbs, $estimatedGrandTotal, $initialStatus, $requestedByName]
         );
 
         $poId = (int)Database::lastInsertId();
+
+        if ($isSharedBuilding === 1) {
+            foreach ($sharedUnitIds as $suid) {
+                Database::execute(
+                    "INSERT IGNORE INTO purchase_order_shared_units (po_id, unit_id) VALUES (?, ?)",
+                    [$poId, $suid]
+                );
+            }
+        }
 
         foreach ($validatedItems as $vItem) {
             $i = $vItem['orig_index'];
@@ -1878,26 +2405,68 @@ class SarprasController extends Controller {
                     $vItem['category_id']
                 ]
             );
+            $poItemId = (int)Database::lastInsertId();
+
+            if ($isSharedBuilding === 1 && !empty($vItem['shared_splits'])) {
+                foreach ($vItem['shared_splits'] as $sp) {
+                    Database::execute(
+                        "INSERT INTO purchase_order_item_rapbs_splits (po_id, po_item_id, unit_id, rapbs_item_id, rapbs_pos_code, estimated_share)
+                         VALUES (?, ?, ?, ?, ?, ?)",
+                        [$poId, $poItemId, $sp['unit_id'], $sp['rapbs_item_id'], $sp['rapbs_pos_code'], $sp['estimated_share']]
+                    );
+                }
+            }
         }
 
         AuditLog::log('CREATE_PURCHASE_ORDER', 'purchase_orders', $poId, null, [
-            'po_number'        => $poNumber,
-            'po_category'      => $poCategory,
-            'needs_contractor' => $needsContractor,
-            'items_count'      => count($validatedItems)
+            'po_number'          => $poNumber,
+            'po_category'        => $poCategory,
+            'needs_contractor'   => $needsContractor,
+            'is_shared_building' => $isSharedBuilding,
+            'shared_units'       => $sharedUnitIds,
+            'items_count'        => count($validatedItems)
         ]);
 
-        // CC otomatis ke Deputi Pendidikan pembina unit
-        $this->notifyDeputiPoCc(
-            $unitId,
-            $poId,
-            $poNumber,
-            "PO Baru ({$poCategory})",
-            "Sarpras {$requestedByName} mengajukan PO {$poNumber} kategori {$poCategory}: {$reason}. Status saat ini: Menunggu Kepala Sekolah.",
-            'info'
-        );
-
-        $this->setFlash('success', "Formulir Permintaan Barang ({$poNumber}) berhasil dibuat dan diteruskan ke Kepala Sekolah untuk persetujuan.");
+        if ($isSharedBuilding === 1) {
+            if (!empty($sharedDeputiUserId)) {
+                Notification::send(
+                    (int)$sharedDeputiUserId,
+                    "[Approval PO Gedung Bersama] {$poNumber}",
+                    "Sarpras {$requestedByName} mengajukan PO Gedung Bersama (Multi-Unit) {$poNumber}: {$reason}. Mohon persetujuan Deputi Pendidikan.",
+                    'warning',
+                    '/sarpras/po/detail/' . $poId
+                );
+            } else {
+                $this->notifyDeputiPoCc(
+                    $unitId,
+                    $poId,
+                    $poNumber,
+                    "Approval PO Gedung Bersama ({$poCategory})",
+                    "Sarpras {$requestedByName} mengajukan PO Gedung Bersama {$poNumber}: {$reason}. Mohon persetujuan Deputi Pendidikan.",
+                    'warning'
+                );
+            }
+            $this->notifySharedPoKepsekCc(
+                $sharedUnitIds,
+                $poId,
+                $poNumber,
+                'Pengajuan Baru (CC)',
+                "Sarpras {$requestedByName} mengajukan PO Gedung Bersama {$poNumber} yang melibatkan unit Anda. Status saat ini: Menunggu Persetujuan Deputi Pendidikan.",
+                'info'
+            );
+            $this->setFlash('success', "PO Gedung Bersama ({$poNumber}) berhasil dibuat dan diteruskan ke Deputi Pendidikan (Kepala Sekolah unit terkait otomatis menjadi CC).");
+        } else {
+            // CC otomatis ke Deputi Pendidikan pembina unit
+            $this->notifyDeputiPoCc(
+                $unitId,
+                $poId,
+                $poNumber,
+                "PO Baru ({$poCategory})",
+                "Sarpras {$requestedByName} mengajukan PO {$poNumber} kategori {$poCategory}: {$reason}. Status saat ini: Menunggu Kepala Sekolah.",
+                'info'
+            );
+            $this->setFlash('success', "Formulir Permintaan Barang ({$poNumber}) berhasil dibuat dan diteruskan ke Kepala Sekolah untuk persetujuan.");
+        }
         $this->redirect(Auth::baseUrl() . '/sarpras/po/detail/' . $poId);
     }
 
@@ -1918,19 +2487,29 @@ class SarprasController extends Controller {
             return;
         }
 
+        $sharedUnits = !empty($po['is_shared_building']) ? $this->getSharedPoUnits($id) : [];
+        $sharedUnitIds = array_map(fn($u) => (int)$u['id'], $sharedUnits);
+
         if ($access['activeRole'] === 'deputi_pendidikan') {
             $deputiUnitIds = array_map('intval', DeputiController::getDeputiUnitIds((int)Auth::id()));
-            if (!in_array((int)$po['unit_id'], $deputiUnitIds, true)) {
+            $hasSharedDeputiAccess = !empty($po['is_shared_building']) && (
+                (int)($po['shared_deputi_user_id'] ?? 0) === (int)Auth::id()
+                || count(array_intersect($sharedUnitIds, $deputiUnitIds)) > 0
+            );
+            if (!in_array((int)$po['unit_id'], $deputiUnitIds, true) && !$hasSharedDeputiAccess) {
                 AuditLog::log('IDOR_PO_DETAIL_BLOCKED', 'purchase_orders', $id);
                 $this->setFlash('danger', 'Akses ditolak: Anda hanya dapat memantau PO dari unit sekolah binaan Anda.');
                 $this->redirect(Auth::baseUrl() . '/sarpras/po');
                 return;
             }
         } elseif (!$access['isYayasan'] && (int)$po['unit_id'] !== (int)$access['unitId']) {
-            AuditLog::log('IDOR_PO_DETAIL_BLOCKED', 'purchase_orders', $id);
-            $this->setFlash('danger', 'Akses ditolak: Anda hanya dapat melihat detail PO dari unit sekolah Anda sendiri.');
-            $this->redirect(Auth::baseUrl() . '/sarpras/po');
-            return;
+            $isUnitInSharedPo = !empty($po['is_shared_building']) && in_array((int)$access['unitId'], $sharedUnitIds, true);
+            if (!$isUnitInSharedPo) {
+                AuditLog::log('IDOR_PO_DETAIL_BLOCKED', 'purchase_orders', $id);
+                $this->setFlash('danger', 'Akses ditolak: Anda hanya dapat melihat detail PO dari unit sekolah Anda sendiri.');
+                $this->redirect(Auth::baseUrl() . '/sarpras/po');
+                return;
+            }
         }
 
         $items = Database::fetchAll("SELECT poi.*, c.name as category_name,
@@ -1955,16 +2534,21 @@ class SarprasController extends Controller {
         unset($rev);
 
         $deputiCcList = $this->getUnitDeputis((int)$po['unit_id']);
+        $kepsekCcList = !empty($po['is_shared_building']) ? $this->getKepsekCcForUnits($sharedUnitIds) : [];
+        $itemRapbsSplits = !empty($po['is_shared_building']) ? $this->getSharedPoItemSplits($id) : [];
         $categories = Database::fetchAll("SELECT * FROM asset_categories ORDER BY name ASC");
 
         $this->view('sarpras/po_detail', [
-            'pageTitle'    => 'Detail PO ' . $po['po_number'],
-            'po'           => $po,
-            'items'        => $items,
-            'access'       => $access,
-            'revisions'    => $revisions,
-            'deputiCcList' => $deputiCcList,
-            'categories'   => $categories
+            'pageTitle'       => 'Detail PO ' . $po['po_number'],
+            'po'              => $po,
+            'items'           => $items,
+            'access'          => $access,
+            'revisions'       => $revisions,
+            'deputiCcList'    => $deputiCcList,
+            'kepsekCcList'    => $kepsekCcList,
+            'sharedUnits'     => $sharedUnits,
+            'itemRapbsSplits' => $itemRapbsSplits,
+            'categories'      => $categories
         ]);
     }
 
@@ -2069,7 +2653,8 @@ class SarprasController extends Controller {
 
         if (Auth::activeRoleName() === 'deputi_pendidikan') {
             $deputiUnitIds = array_map('intval', DeputiController::getDeputiUnitIds((int)Auth::id()));
-            if (!in_array((int)$po['unit_id'], $deputiUnitIds, true)) {
+            $isSharedDeputi = !empty($po['is_shared_building']) && (int)($po['shared_deputi_user_id'] ?? 0) === (int)Auth::id();
+            if (!in_array((int)$po['unit_id'], $deputiUnitIds, true) && !$isSharedDeputi) {
                 $this->setFlash('danger', 'Akses ditolak: Anda hanya berwenang menyetujui PO unit binaan Anda.');
                 $this->redirect(Auth::baseUrl() . '/sarpras/po');
                 return;
@@ -2080,24 +2665,79 @@ class SarprasController extends Controller {
         $emp = Database::fetch("SELECT nama FROM employees WHERE user_id = ?", [Auth::id()]);
         $name = $emp['nama'] ?? ($user['full_name'] ?? 'Deputi Pendidikan');
 
+        $isShared = !empty($po['is_shared_building']);
+        $hasNonRapbs = !empty($po['has_non_rapbs']);
+        $nextStatus = ($isShared && !$hasNonRapbs) ? 'Menunggu_Direktur_Pengadaan' : 'Menunggu_Direktur_Pendidikan';
+
         Database::execute(
-            "UPDATE purchase_orders SET status = 'Menunggu_Direktur_Pendidikan',
+            "UPDATE purchase_orders SET status = ?,
              approved_deputi_id = ?, approved_deputi_name = ?, approved_deputi_at = NOW(),
              deputi_notes = ?, updated_at = NOW()
              WHERE id = ?",
-            [Auth::id(), $name, $notes, $poId]
+            [$nextStatus, Auth::id(), $name, $notes, $poId]
         );
 
-        AuditLog::log('APPROVE_PO_DEPUTI', 'purchase_orders', $poId, null, ['approver' => $name]);
-        Notification::broadcastToRole(
-            'direktur_pendidikan',
-            "[Approval PO Non-RAPBS] {$po['po_number']}",
-            "Deputi Pendidikan ({$name}) telah menyetujui pengajuan Non-RAPBS pada PO {$po['po_number']}. Mohon persetujuan Direktur Pendidikan.",
-            'warning',
-            '/sarpras/po/detail/' . $poId
-        );
+        AuditLog::log('APPROVE_PO_DEPUTI', 'purchase_orders', $poId, null, [
+            'approver'    => $name,
+            'next_status' => $nextStatus
+        ]);
 
-        $this->setFlash('success', "Pengajuan Non-RAPBS PO {$po['po_number']} disetujui Deputi Pendidikan dan diteruskan ke Direktur Pendidikan.");
+        if ($nextStatus === 'Menunggu_Direktur_Pengadaan') {
+            $sharedUnits = $this->getSharedPoUnits($poId);
+            $sharedUnitIds = array_map(fn($u) => (int)$u['id'], $sharedUnits);
+            $items = Database::fetchAll(
+                "SELECT poi.*, ri.keterangan as rapbs_keterangan
+                 FROM purchase_order_items poi
+                 LEFT JOIN rapbs_items ri ON poi.rapbs_item_id = ri.id
+                 WHERE poi.po_id = ?
+                 ORDER BY poi.item_no ASC",
+                [$poId]
+            );
+            $deputiSenderId = (int)($po['shared_deputi_user_id'] ?: Auth::id());
+            $emailRes = $this->sendPoEmailToDirPengadaanFromDeputi($po, $items, $deputiSenderId, $sharedUnits);
+
+            Notification::broadcastToRole(
+                'direktur_pengadaan',
+                "[PO Gedung Bersama] {$po['po_number']}",
+                "PO Gedung Bersama {$po['po_number']} telah disetujui Deputi Pendidikan ({$name}) dan menunggu penetapan harga pengadaan.",
+                'info',
+                '/sarpras/po/detail/' . $poId
+            );
+            $this->notifySharedPoKepsekCc(
+                $sharedUnitIds,
+                $poId,
+                $po['po_number'],
+                'Disetujui Deputi → Pengadaan',
+                "PO Gedung Bersama {$po['po_number']} disetujui Deputi Pendidikan ({$name}) dan diteruskan ke Direktur Pengadaan.",
+                'info'
+            );
+
+            if (!empty($emailRes['sent'])) {
+                $this->setFlash('success', "PO Gedung Bersama {$po['po_number']} disetujui Deputi Pendidikan, diteruskan ke Direktur Pengadaan, dan email resmi berhasil dikirim via SMTP Deputi ke: {$emailRes['to']}.");
+            } else {
+                $this->setFlash('warning', "PO Gedung Bersama {$po['po_number']} disetujui Deputi Pendidikan dan diteruskan ke Direktur Pengadaan, namun email otomatis belum terkirim: " . ($emailRes['error'] ?? 'SMTP Deputi belum dikonfigurasi') . ".");
+            }
+        } else {
+            Notification::broadcastToRole(
+                'direktur_pendidikan',
+                "[Approval PO Non-RAPBS] {$po['po_number']}",
+                "Deputi Pendidikan ({$name}) telah menyetujui pengajuan pada PO {$po['po_number']}. Mohon persetujuan Direktur Pendidikan.",
+                'warning',
+                '/sarpras/po/detail/' . $poId
+            );
+            if ($isShared) {
+                $sharedUnits = $this->getSharedPoUnits($poId);
+                $this->notifySharedPoKepsekCc(
+                    array_map(fn($u) => (int)$u['id'], $sharedUnits),
+                    $poId,
+                    $po['po_number'],
+                    'Disetujui Deputi → Dir. Pendidikan',
+                    "PO Gedung Bersama (Non-RAPBS) {$po['po_number']} disetujui Deputi Pendidikan ({$name}) dan diteruskan ke Direktur Pendidikan.",
+                    'info'
+                );
+            }
+            $this->setFlash('success', "Pengajuan PO {$po['po_number']} disetujui Deputi Pendidikan dan diteruskan ke Direktur Pendidikan.");
+        }
         $this->redirect(Auth::baseUrl() . '/sarpras/po/detail/' . $poId);
     }
 
@@ -2136,7 +2776,23 @@ class SarprasController extends Controller {
              ORDER BY poi.item_no ASC",
             [$poId]
         );
-        $emailRes = $this->sendPoEmailToDirPengadaan($po, $items);
+        if (!empty($po['is_shared_building'])) {
+            $sharedUnits = $this->getSharedPoUnits($poId);
+            $deputiSenderId = (int)($po['shared_deputi_user_id'] ?: ($po['approved_deputi_id'] ?? 0));
+            $emailRes = $deputiSenderId > 0
+                ? $this->sendPoEmailToDirPengadaanFromDeputi($po, $items, $deputiSenderId, $sharedUnits)
+                : $this->sendPoEmailToDirPengadaan($po, $items);
+            $this->notifySharedPoKepsekCc(
+                array_map(fn($u) => (int)$u['id'], $sharedUnits),
+                $poId,
+                $po['po_number'],
+                'Disetujui Dir. Pendidikan → Pengadaan',
+                "PO Gedung Bersama (Non-RAPBS) {$po['po_number']} disetujui Direktur Pendidikan ({$name}) dan diteruskan ke Direktur Pengadaan.",
+                'info'
+            );
+        } else {
+            $emailRes = $this->sendPoEmailToDirPengadaan($po, $items);
+        }
 
         $this->notifyDeputiPoCc(
             (int)$po['unit_id'],
@@ -2371,7 +3027,10 @@ class SarprasController extends Controller {
 
         $itemUpdates = [];
         $rapbsActualTotals = [];
+        $splitActualUpdates = [];
         $actualGrandTotal = 0.0;
+        $isSharedPo = !empty($po['is_shared_building']);
+        $itemSplitsMap = $isSharedPo ? $this->getSharedPoItemSplits($poId) : [];
 
         foreach ($items as $it) {
             $itemId = (int)$it['id'];
@@ -2392,18 +3051,40 @@ class SarprasController extends Controller {
                 'actual_total_price' => $actualTotal,
             ];
 
-            if ($it['rapbs'] === 'YA' && !empty($it['rapbs_item_id'])) {
-                $rid = (int)$it['rapbs_item_id'];
-                if (!isset($rapbsActualTotals[$rid])) {
-                    $rapbsActualTotals[$rid] = [
-                        'pos_code'   => $it['rapbs_item_pos_code'] ?? $it['rapbs_pos_code'] ?? '-',
-                        'keterangan' => $it['rapbs_keterangan'] ?? '-',
-                        'plan'       => (float)($it['rapbs_plan_amount'] ?? 0),
-                        'real'       => (float)($it['rapbs_real_amount'] ?? 0),
-                        'requested'  => 0.0,
-                    ];
+            if ($it['rapbs'] === 'YA') {
+                if ($isSharedPo && !empty($itemSplitsMap[$itemId])) {
+                    $splits = $itemSplitsMap[$itemId];
+                    $splitUnitIds = array_map(fn($s) => (int)$s['unit_id'], $splits);
+                    $shares = $this->calculateEqualShares($actualTotal, $splitUnitIds);
+                    foreach ($splits as $sp) {
+                        $suid = (int)$sp['unit_id'];
+                        $rid = (int)$sp['rapbs_item_id'];
+                        $shareAmt = (float)($shares[$suid] ?? 0);
+                        $splitActualUpdates[] = ['id' => (int)$sp['id'], 'actual_share' => $shareAmt];
+                        if (!isset($rapbsActualTotals[$rid])) {
+                            $rapbsActualTotals[$rid] = [
+                                'pos_code'   => ($sp['unit_code'] ?? '') . ' - ' . ($sp['rapbs_item_pos_code'] ?? $sp['rapbs_pos_code'] ?? '-'),
+                                'keterangan' => $sp['rapbs_keterangan'] ?? '-',
+                                'plan'       => (float)($sp['rapbs_plan_amount'] ?? 0),
+                                'real'       => (float)($sp['rapbs_real_amount'] ?? 0),
+                                'requested'  => 0.0,
+                            ];
+                        }
+                        $rapbsActualTotals[$rid]['requested'] += $shareAmt;
+                    }
+                } elseif (!empty($it['rapbs_item_id'])) {
+                    $rid = (int)$it['rapbs_item_id'];
+                    if (!isset($rapbsActualTotals[$rid])) {
+                        $rapbsActualTotals[$rid] = [
+                            'pos_code'   => $it['rapbs_item_pos_code'] ?? $it['rapbs_pos_code'] ?? '-',
+                            'keterangan' => $it['rapbs_keterangan'] ?? '-',
+                            'plan'       => (float)($it['rapbs_plan_amount'] ?? 0),
+                            'real'       => (float)($it['rapbs_real_amount'] ?? 0),
+                            'requested'  => 0.0,
+                        ];
+                    }
+                    $rapbsActualTotals[$rid]['requested'] += $actualTotal;
                 }
-                $rapbsActualTotals[$rid]['requested'] += $actualTotal;
             }
         }
 
@@ -2426,6 +3107,12 @@ class SarprasController extends Controller {
             Database::execute(
                 "UPDATE purchase_order_items SET actual_unit_price = ?, actual_total_price = ? WHERE id = ? AND po_id = ?",
                 [$upd['actual_unit_price'], $upd['actual_total_price'], $upd['id'], $poId]
+            );
+        }
+        foreach ($splitActualUpdates as $su) {
+            Database::execute(
+                "UPDATE purchase_order_item_rapbs_splits SET actual_share = ? WHERE id = ?",
+                [$su['actual_share'], $su['id']]
             );
         }
 
@@ -2594,79 +3281,121 @@ class SarprasController extends Controller {
         );
 
         // 2. OTOMATIS MASUKKAN KE SISTEM ASET & TERHITUNG SEBAGAI STOCK
-        // "selanjutnya barang barang yang telah di penuhi akan otomatis masuk ke system dan terhitung sebagai stock,
-        //  untuk barang pecah belah seperti ATK tidak perlu di buat stock nya cukup (Ready/Habis Stock)"
         $items = Database::fetchAll("SELECT * FROM purchase_order_items WHERE po_id = ?", [$poId]);
         $uCode = $po['unit_code'] ?? 'AIS';
         $year = date('Y', strtotime($completedAt));
         $stockAdded = 0;
 
+        $isSharedPo = !empty($po['is_shared_building']);
+        $sharedUnits = $isSharedPo ? $this->getSharedPoUnits($poId) : [];
+        $sharedUnitIdsCsv = $isSharedPo && !empty($sharedUnits)
+            ? implode(',', array_map(fn($u) => (int)$u['id'], $sharedUnits))
+            : null;
+        $sharedUnitLabels = $isSharedPo && !empty($sharedUnits)
+            ? implode(', ', array_map(fn($u) => $u['code'] ?? $u['name'], $sharedUnits))
+            : null;
+        $sharedNoteSuffix = $isSharedPo && $sharedUnitLabels ? " | Aset Bersama: {$sharedUnitLabels}" : '';
+
         foreach ($items as $item) {
             $isCons = (int)$item['is_consumable'];
             $qty = (int)$item['quantity_ordered'];
             $catId = $item['category_id'] ?: 1;
+            $itemUnitPrice = ((float)($item['actual_unit_price'] ?? 0) > 0)
+                ? (float)$item['actual_unit_price']
+                : (float)($item['estimated_unit_price'] ?? 0);
 
             if ($isCons === 1) {
-                // Barang ATK / Pecah belah -> status Ready (tidak perlu no seri individual)
                 $atkCode = "ATK/{$uCode}/{$year}/PO" . $poId . '-' . $item['item_no'];
                 Database::execute(
-                    "INSERT INTO assets (asset_code, name, category_id, purchase_date, unit_id, condition_status, 
-                     user_holder_name, location, photo, is_consumable, stock_status, quantity, po_id, notes, status, created_by_user_id) 
-                     VALUES (?, ?, ?, ?, ?, 'Baik', 'Gudang Sarpras', ?, ?, 1, 'Ready', ?, ?, ?, 'Aktif', ?)",
-                    [$atkCode, $item['description'] . ' (' . $item['specs'] . ')', $catId, date('Y-m-d', strtotime($completedAt)), $po['unit_id'], $po['delivery_location'], $item['photo'], $qty, $poId, 'Otomatis dari PO ' . $po['po_number'], Auth::id()]
+                    "INSERT INTO assets (asset_code, name, category_id, purchase_date, unit_id, is_shared, shared_unit_ids, shared_unit_labels, condition_status, 
+                     user_holder_name, location, price, photo, is_consumable, stock_status, quantity, po_id, notes, status, created_by_user_id) 
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Baik', 'Gudang Sarpras', ?, ?, ?, 1, 'Ready', ?, ?, ?, 'Aktif', ?)",
+                    [$atkCode, $item['description'] . ' (' . $item['specs'] . ')', $catId, date('Y-m-d', strtotime($completedAt)), $po['unit_id'], $isSharedPo ? 1 : 0, $sharedUnitIdsCsv, $sharedUnitLabels, $po['delivery_location'], $itemUnitPrice * $qty, $item['photo'], $qty, $poId, 'Otomatis dari PO ' . $po['po_number'] . $sharedNoteSuffix, Auth::id()]
                 );
                 $stockAdded++;
             } else {
-                // Barang aset non-ATK -> dihitung sebagai stok/aset aktif per unit
-                // Jika memesan lebih dari 1, kita bisa buat record per aset agar memiliki No Aset terpisah atau record dengan quantity
                 for ($k = 1; $k <= $qty; $k++) {
                     $last = Database::fetch("SELECT id FROM assets ORDER BY id DESC LIMIT 1");
                     $nextSeq = sprintf("%03d", ($last['id'] ?? 0) + 1);
                     $assetCode = "AST/{$uCode}/{$year}/{$nextSeq}";
 
                     Database::execute(
-                        "INSERT INTO assets (asset_code, name, category_id, purchase_date, unit_id, condition_status, 
-                         user_holder_name, location, photo, is_consumable, stock_status, quantity, po_id, notes, status, created_by_user_id) 
-                         VALUES (?, ?, ?, ?, ?, 'Baik', 'Sarpras Unit', ?, ?, 0, 'Aktif', 1, ?, ?, 'Aktif', ?)",
-                        [$assetCode, $item['description'] . ($item['specs'] ? ' ' . $item['specs'] : ''), $catId, date('Y-m-d', strtotime($completedAt)), $po['unit_id'], $po['delivery_location'], $item['photo'], $poId, 'Realisasi PO ' . $po['po_number'], Auth::id()]
+                        "INSERT INTO assets (asset_code, name, category_id, purchase_date, unit_id, is_shared, shared_unit_ids, shared_unit_labels, condition_status, 
+                         user_holder_name, location, price, photo, is_consumable, stock_status, quantity, po_id, notes, status, created_by_user_id) 
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Baik', 'Sarpras Unit', ?, ?, ?, 0, 'Aktif', 1, ?, ?, 'Aktif', ?)",
+                        [$assetCode, $item['description'] . ($item['specs'] ? ' ' . $item['specs'] : ''), $catId, date('Y-m-d', strtotime($completedAt)), $po['unit_id'], $isSharedPo ? 1 : 0, $sharedUnitIdsCsv, $sharedUnitLabels, $po['delivery_location'], $itemUnitPrice, $item['photo'], $poId, 'Realisasi PO ' . $po['po_number'] . $sharedNoteSuffix, Auth::id()]
                     );
                     $stockAdded++;
                 }
             }
 
-            // Tandai item PO telah terpenuhi
             Database::execute("UPDATE purchase_order_items SET status = 'Terpenuhi' WHERE id = ?", [$item['id']]);
         }
 
         // 3. OTOMATIS KURANGI ANGGARAN RAPBS SESUAI POSNYA (HANYA SEKALI, GUARD rapbs_deducted_at)
         $totalDeductedRapbs = 0.0;
         if (empty($po['rapbs_deducted_at'])) {
+            $itemSplitsMap = $isSharedPo ? $this->getSharedPoItemSplits($poId) : [];
             foreach ($items as $item) {
-                if (($item['rapbs'] ?? '') === 'YA' && !empty($item['rapbs_item_id'])) {
-                    $rid = (int)$item['rapbs_item_id'];
-                    $deductAmount = ((float)($item['actual_total_price'] ?? 0) > 0)
-                        ? (float)$item['actual_total_price']
-                        : (float)($item['estimated_total_price'] ?? 0);
-                    if ($deductAmount > 0) {
-                        Database::execute(
-                            "UPDATE rapbs_items SET real_amount = COALESCE(real_amount, 0) + ? WHERE id = ?",
-                            [$deductAmount, $rid]
-                        );
-                        Database::execute(
-                            "INSERT INTO rapbs_po_transactions (po_id, po_item_id, rapbs_item_id, unit_id, pos_code, amount, notes, created_by_user_id, created_at)
-                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())",
-                            [
-                                $poId,
-                                (int)$item['id'],
-                                $rid,
-                                (int)$po['unit_id'],
-                                (string)($item['rapbs_pos_code'] ?? ''),
-                                $deductAmount,
-                                'Realisasi PO ' . $po['po_number'] . ' - ' . $item['description'],
-                                Auth::id()
-                            ]
-                        );
-                        $totalDeductedRapbs += $deductAmount;
+                if (($item['rapbs'] ?? '') === 'YA') {
+                    $itemId = (int)$item['id'];
+                    if ($isSharedPo && !empty($itemSplitsMap[$itemId])) {
+                        $splits = $itemSplitsMap[$itemId];
+                        $splitCount = count($splits);
+                        foreach ($splits as $sp) {
+                            $rid = (int)$sp['rapbs_item_id'];
+                            $suid = (int)$sp['unit_id'];
+                            $deductAmount = ((float)($sp['actual_share'] ?? 0) > 0)
+                                ? (float)$sp['actual_share']
+                                : (float)($sp['estimated_share'] ?? 0);
+                            if ($rid > 0 && $deductAmount > 0) {
+                                Database::execute(
+                                    "UPDATE rapbs_items SET real_amount = COALESCE(real_amount, 0) + ? WHERE id = ?",
+                                    [$deductAmount, $rid]
+                                );
+                                Database::execute(
+                                    "INSERT INTO rapbs_po_transactions (po_id, po_item_id, rapbs_item_id, unit_id, pos_code, amount, notes, created_by_user_id, created_at)
+                                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())",
+                                    [
+                                        $poId,
+                                        $itemId,
+                                        $rid,
+                                        $suid,
+                                        (string)($sp['rapbs_pos_code'] ?? ''),
+                                        $deductAmount,
+                                        "Realisasi PO Gedung Bersama (1/{$splitCount}) {$po['po_number']} - {$item['description']}",
+                                        Auth::id()
+                                    ]
+                                );
+                                $totalDeductedRapbs += $deductAmount;
+                            }
+                        }
+                    } elseif (!empty($item['rapbs_item_id'])) {
+                        $rid = (int)$item['rapbs_item_id'];
+                        $deductAmount = ((float)($item['actual_total_price'] ?? 0) > 0)
+                            ? (float)$item['actual_total_price']
+                            : (float)($item['estimated_total_price'] ?? 0);
+                        if ($deductAmount > 0) {
+                            Database::execute(
+                                "UPDATE rapbs_items SET real_amount = COALESCE(real_amount, 0) + ? WHERE id = ?",
+                                [$deductAmount, $rid]
+                            );
+                            Database::execute(
+                                "INSERT INTO rapbs_po_transactions (po_id, po_item_id, rapbs_item_id, unit_id, pos_code, amount, notes, created_by_user_id, created_at)
+                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())",
+                                [
+                                    $poId,
+                                    $itemId,
+                                    $rid,
+                                    (int)$po['unit_id'],
+                                    (string)($item['rapbs_pos_code'] ?? ''),
+                                    $deductAmount,
+                                    'Realisasi PO ' . $po['po_number'] . ' - ' . $item['description'],
+                                    Auth::id()
+                                ]
+                            );
+                            $totalDeductedRapbs += $deductAmount;
+                        }
                     }
                 }
             }
@@ -2730,7 +3459,9 @@ class SarprasController extends Controller {
         // Hapus stok aset otomatis yang berasal dari PO ini jika ada
         Database::execute("DELETE FROM assets WHERE po_id = ?", [$poId]);
 
-        // Hapus riwayat revisi, item PO, dan header PO (foto galeri tetap dipertahankan)
+        // Hapus riwayat revisi, split RAPBS, shared units, item PO, dan header PO (foto galeri tetap dipertahankan)
+        Database::execute("DELETE FROM purchase_order_item_rapbs_splits WHERE po_id = ?", [$poId]);
+        Database::execute("DELETE FROM purchase_order_shared_units WHERE po_id = ?", [$poId]);
         Database::execute("DELETE FROM purchase_order_revisions WHERE po_id = ?", [$poId]);
         Database::execute("DELETE FROM purchase_order_items WHERE po_id = ?", [$poId]);
         Database::execute("DELETE FROM purchase_orders WHERE id = ?", [$poId]);
@@ -2756,13 +3487,22 @@ class SarprasController extends Controller {
             die('Data PO tidak ditemukan.');
         }
 
+        $sharedUnits = !empty($po['is_shared_building']) ? $this->getSharedPoUnits($id) : [];
+        $sharedUnitIds = array_map(fn($u) => (int)$u['id'], $sharedUnits);
+
         if ($access['activeRole'] === 'deputi_pendidikan') {
             $deputiUnitIds = array_map('intval', DeputiController::getDeputiUnitIds((int)Auth::id()));
-            if (!in_array((int)$po['unit_id'], $deputiUnitIds, true)) {
+            $hasSharedDeputiAccess = !empty($po['is_shared_building']) && (
+                (int)($po['shared_deputi_user_id'] ?? 0) === (int)Auth::id()
+                || count(array_intersect($sharedUnitIds, $deputiUnitIds)) > 0
+            );
+            if (!in_array((int)$po['unit_id'], $deputiUnitIds, true) && !$hasSharedDeputiAccess) {
                 die('Akses ditolak: Anda hanya dapat mencetak PO dari unit sekolah binaan Anda.');
             }
         } elseif (!$access['isYayasan'] && (int)$po['unit_id'] !== (int)$access['unitId']) {
-            die('Akses ditolak.');
+            if (!(!empty($po['is_shared_building']) && in_array((int)$access['unitId'], $sharedUnitIds, true))) {
+                die('Akses ditolak.');
+            }
         }
 
         $items = Database::fetchAll("SELECT poi.*, c.name as category_name,
@@ -2787,13 +3527,18 @@ class SarprasController extends Controller {
         unset($rev);
 
         $deputiCcList = $this->getUnitDeputis((int)$po['unit_id']);
+        $kepsekCcList = !empty($po['is_shared_building']) ? $this->getKepsekCcForUnits($sharedUnitIds) : [];
+        $itemRapbsSplits = !empty($po['is_shared_building']) ? $this->getSharedPoItemSplits($id) : [];
 
         $this->view('sarpras/po_print', [
-            'pageTitle'    => 'Formulir Permintaan Barang - ' . $po['po_number'],
-            'po'           => $po,
-            'items'        => $items,
-            'revisions'    => $revisions,
-            'deputiCcList' => $deputiCcList
+            'pageTitle'       => 'Formulir Permintaan Barang - ' . $po['po_number'],
+            'po'              => $po,
+            'items'           => $items,
+            'revisions'       => $revisions,
+            'deputiCcList'    => $deputiCcList,
+            'kepsekCcList'    => $kepsekCcList,
+            'sharedUnits'     => $sharedUnits,
+            'itemRapbsSplits' => $itemRapbsSplits
         ], null);
     }
 

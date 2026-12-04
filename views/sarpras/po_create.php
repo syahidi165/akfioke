@@ -159,6 +159,24 @@ $initialUnitId = (int)($unit['id'] ?? 2);
                     <i class="fa-solid fa-circle-info me-1"></i> Jika dicentang, setelah disetujui Direktur Pengadaan, PO akan otomatis diteruskan ke <strong>Direktur Sarpras (Yayasan)</strong> untuk persetujuan pengerjaan kontraktor. Jika tidak, cukup sampai Direktur Pengadaan.
                 </div>
             </div>
+
+            <!-- TOGGLE PO GEDUNG BERSAMA (MULTI-UNIT 1 DEPUTI) -->
+            <div style="background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 8px; padding: 14px; margin-top: 10px;">
+                <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 13px; font-weight: 700; color: #0f766e; margin: 0;">
+                    <input type="checkbox" name="is_shared_building" id="isSharedBuilding" value="1" onchange="onSharedBuildingToggle()" style="width: 18px; height: 18px;">
+                    <span><i class="fa-solid fa-building-user me-1"></i> PO Gedung / Fasilitas Bersama (Multi-Unit — 1 Deputi)</span>
+                </label>
+                <div style="font-size: 12px; color: #0f766e; margin-top: 4px; padding-left: 28px;">
+                    Pengajuan diteruskan langsung ke <strong>Deputi Pendidikan</strong> (seluruh Kepala Sekolah unit terdampak otomatis menjadi <strong>CC</strong>) dan beban RAPBS dipotong seimbang per item dari seluruh unit terpilih.
+                </div>
+                <div id="sharedBuildingPanel" style="display: none; margin-top: 12px; padding-top: 12px; border-top: 1px dashed #5eead4; padding-left: 28px;">
+                    <div id="sharedDeputiInfoLabel" style="font-size: 12px; font-weight: 700; color: #0f172a; margin-bottom: 8px;"></div>
+                    <div id="sharedUnitsCheckboxWrap" style="display: flex; flex-wrap: wrap; gap: 10px;"></div>
+                    <div id="sharedUnitsMinWarn" style="display: none; margin-top: 8px; font-size: 11.5px; color: #b91c1c; font-weight: 700;">
+                        <i class="fa-solid fa-triangle-exclamation me-1"></i> Pilih minimal 2 unit sekolah yang berada di bawah Deputi Pendidikan yang sama.
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -223,6 +241,7 @@ $initialUnitId = (int)($unit['id'] ?? 2);
                                 <select name="rapbs_item_id[0]" class="form-control rapbs-item-select" onchange="recalculatePoBudget()" required style="font-size: 11.5px; padding: 6px 4px;">
                                     <!-- Opsi pos RAPBS unit terisi otomatis -->
                                 </select>
+                                <div class="shared-rapbs-container" data-row-index="0" style="display: none;"></div>
                                 <div class="non-rapbs-badge" style="display: none; font-size: 11px; color: #92400e; background: #fef3c7; border: 1px solid #fde68a; border-radius: 6px; padding: 5px 8px; font-weight: 600;">
                                     <i class="fa-solid fa-circle-info me-1"></i> Non-RAPBS: Diajukan ke Deputi &amp; Dir. Pendidikan
                                 </div>
@@ -371,6 +390,7 @@ const locationsByUnit = <?= json_encode($locationsByUnit, JSON_UNESCAPED_UNICODE
 const subUnitsByUnit = <?= json_encode($subUnitsByUnit, JSON_UNESCAPED_UNICODE) ?>;
 const rapbsByUnit = <?= json_encode($rapbsByUnit ?? [], JSON_UNESCAPED_UNICODE) ?>;
 const galleryByUnit = <?= json_encode($galleryByUnit ?? [], JSON_UNESCAPED_UNICODE) ?>;
+const sameDeputiByUnit = <?= json_encode($sameDeputiByUnit ?? [], JSON_UNESCAPED_UNICODE) ?>;
 const categories = <?= json_encode($categories, JSON_UNESCAPED_UNICODE) ?>;
 let verifiedExcelPayload = null;
 let activeGalleryRow = null;
@@ -437,7 +457,9 @@ function getRapbsOptionsHtml(unitId) {
 function onRapbsModeChange(selectEl) {
     const row = selectEl.closest('.item-row');
     if (!row) return;
+    const isShared = document.getElementById('isSharedBuilding')?.checked;
     const rapbsSelect = row.querySelector('.rapbs-item-select');
+    const sharedBox = row.querySelector('.shared-rapbs-container');
     const nonRapbsBadge = row.querySelector('.non-rapbs-badge');
     if (selectEl.value === 'TIDAK') {
         if (rapbsSelect) {
@@ -445,13 +467,159 @@ function onRapbsModeChange(selectEl) {
             rapbsSelect.required = false;
             rapbsSelect.value = '';
         }
+        if (sharedBox) sharedBox.style.display = 'none';
         if (nonRapbsBadge) nonRapbsBadge.style.display = 'block';
     } else {
-        if (rapbsSelect) {
-            rapbsSelect.style.display = 'block';
-            rapbsSelect.required = true;
+        if (isShared) {
+            if (rapbsSelect) {
+                rapbsSelect.style.display = 'none';
+                rapbsSelect.required = false;
+            }
+            if (sharedBox) sharedBox.style.display = 'block';
+            renderSharedRapbsForRow(row);
+        } else {
+            if (rapbsSelect) {
+                rapbsSelect.style.display = 'block';
+                rapbsSelect.required = true;
+            }
+            if (sharedBox) sharedBox.style.display = 'none';
         }
         if (nonRapbsBadge) nonRapbsBadge.style.display = 'none';
+    }
+    recalculatePoBudget();
+}
+
+function getSelectedSharedUnitIds() {
+    return Array.from(document.querySelectorAll('.shared-unit-checkbox:checked')).map(el => parseInt(el.value, 10)).filter(Boolean);
+}
+
+function calculateEqualSharesJs(totalAmount, unitIds) {
+    const count = unitIds.length;
+    if (!count) return {};
+    const rounded = Math.round(totalAmount || 0);
+    const base = Math.floor(rounded / count);
+    const rem = rounded - (base * count);
+    const shares = {};
+    unitIds.forEach((uid, idx) => {
+        shares[uid] = base + (idx === 0 ? rem : 0);
+    });
+    return shares;
+}
+
+function renderSharedUnitCheckboxes(primaryUnitId) {
+    const info = sameDeputiByUnit[primaryUnitId] || { deputi_name: '', units: [] };
+    const lbl = document.getElementById('sharedDeputiInfoLabel');
+    const wrap = document.getElementById('sharedUnitsCheckboxWrap');
+    if (!wrap) return;
+    if (lbl) {
+        lbl.innerHTML = info.deputi_name
+            ? `<i class="fa-solid fa-user-tie me-1"></i> Deputi Pembina: <span style="color:#0f766e;">${escapeHtml(info.deputi_name)}</span> (Pilih unit-unit terdampak di bawah)`
+            : `<span style="color:#b45309;">Unit ini belum dipetakan ke Deputi Pendidikan tertentu.</span>`;
+    }
+    const units = info.units || [];
+    if (units.length < 2) {
+        wrap.innerHTML = `<div style="font-size:12px; color:#b45309;">Hanya tersedia ${units.length} unit di bawah Deputi yang sama, sehingga PO Gedung Bersama Multi-Unit tidak tersedia.</div>`;
+        return;
+    }
+    wrap.innerHTML = units.map(u => {
+        const uid = parseInt(u.id, 10);
+        const isPrimary = uid === parseInt(primaryUnitId, 10);
+        return `<label style="display:inline-flex; align-items:center; gap:6px; background:#ffffff; border:1px solid #99f6e4; padding:6px 10px; border-radius:8px; cursor:pointer; font-size:12.5px; font-weight:600; color:#0f172a;">
+            <input type="checkbox" name="shared_unit_ids[]" class="shared-unit-checkbox" value="${uid}" ${isPrimary ? 'checked onclick="return false;"' : ''} onchange="onSharedUnitsChanged()">
+            <span>${escapeHtml(u.name)} (${escapeHtml(u.code)})</span>
+            ${isPrimary ? '<span class="badge" style="background:#ccfbf1; color:#0f766e; font-size:10px;">Utama</span>' : ''}
+        </label>`;
+    }).join('');
+}
+
+function onSharedBuildingToggle() {
+    const isShared = document.getElementById('isSharedBuilding')?.checked;
+    const panel = document.getElementById('sharedBuildingPanel');
+    if (panel) panel.style.display = isShared ? 'block' : 'none';
+    if (isShared) {
+        renderSharedUnitCheckboxes(getCurrentUnitId());
+    }
+    document.querySelectorAll('#itemsTbody .item-row').forEach(row => {
+        const modeSel = row.querySelector('.rapbs-mode-select');
+        if (modeSel) onRapbsModeChange(modeSel);
+    });
+    onSharedUnitsChanged();
+}
+
+function onSharedUnitsChanged() {
+    const isShared = document.getElementById('isSharedBuilding')?.checked;
+    const selected = getSelectedSharedUnitIds();
+    const minWarn = document.getElementById('sharedUnitsMinWarn');
+    if (minWarn) minWarn.style.display = (isShared && selected.length < 2) ? 'block' : 'none';
+    if (isShared) {
+        document.querySelectorAll('#itemsTbody .item-row').forEach(row => renderSharedRapbsForRow(row));
+    }
+    recalculatePoBudget();
+}
+
+function renderSharedRapbsForRow(row) {
+    const box = row.querySelector('.shared-rapbs-container');
+    if (!box) return;
+    const rowIdx = box.dataset.rowIndex || '0';
+    const isShared = document.getElementById('isSharedBuilding')?.checked;
+    const mode = row.querySelector('.rapbs-mode-select')?.value || 'YA';
+    if (!isShared || mode === 'TIDAK') {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+    }
+    const selectedUnits = getSelectedSharedUnitIds();
+    const info = sameDeputiByUnit[getCurrentUnitId()] || { units: [] };
+    const unitMap = {};
+    (info.units || []).forEach(u => { unitMap[parseInt(u.id, 10)] = u; });
+
+    const prevVals = {};
+    box.querySelectorAll('.shared-rapbs-select').forEach(sel => {
+        prevVals[sel.dataset.unitId] = sel.value;
+    });
+
+    if (selectedUnits.length < 2) {
+        box.innerHTML = `<div style="font-size:11px; color:#b91c1c; background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:6px 8px;">Pilih minimal 2 unit pada panel PO Gedung Bersama di atas.</div>`;
+        return;
+    }
+
+    let html = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+        <span style="font-size:10.5px; font-weight:700; color:#0f766e;">Pos RAPBS per Unit (Dibagi Rata):</span>
+        <button type="button" class="btn btn-outline btn-sm" onclick="autoMatchSharedPos(this)" style="font-size:10px; padding:2px 6px;" title="Cocokkan kode pos unit pertama ke unit lainnya">Auto-Cocok Pos</button>
+    </div>`;
+    selectedUnits.forEach(uid => {
+        const uObj = unitMap[uid] || { code: 'UNIT ' + uid };
+        const opts = getRapbsOptionsHtml(uid);
+        html += `<div style="margin-bottom:5px; padding:4px 6px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px;">
+            <div style="display:flex; justify-content:space-between; font-size:10.5px; font-weight:700; color:#334155; margin-bottom:2px;">
+                <span>${escapeHtml(uObj.code || uObj.name)}</span>
+                <span class="shared-share-label" data-unit-id="${uid}" style="color:#0f766e;">Porsi: Rp 0</span>
+            </div>
+            <select name="shared_rapbs_item_id[${rowIdx}][${uid}]" data-unit-id="${uid}" class="form-control shared-rapbs-select" onchange="recalculatePoBudget()" required style="font-size:11px; padding:4px;">
+                ${opts}
+            </select>
+        </div>`;
+    });
+    box.innerHTML = html;
+    box.querySelectorAll('.shared-rapbs-select').forEach(sel => {
+        if (prevVals[sel.dataset.unitId]) sel.value = prevVals[sel.dataset.unitId];
+    });
+}
+
+function autoMatchSharedPos(btn) {
+    const box = btn.closest('.shared-rapbs-container');
+    if (!box) return;
+    const selects = Array.from(box.querySelectorAll('.shared-rapbs-select'));
+    if (selects.length < 2) return;
+    const firstOpt = selects[0].options[selects[0].selectedIndex];
+    const targetPos = firstOpt?.dataset?.pos || '';
+    if (!targetPos) {
+        alert('Pilih Pos RAPBS pada unit pertama terlebih dahulu.');
+        return;
+    }
+    for (let i = 1; i < selects.length; i++) {
+        const match = Array.from(selects[i].options).find(o => o.dataset && o.dataset.pos === targetPos);
+        if (match) selects[i].value = match.value;
     }
     recalculatePoBudget();
 }
@@ -460,6 +628,8 @@ function recalculatePoBudget() {
     let grandTotal = 0;
     let hasNonRapbs = false;
     const requestedPerRapbs = {};
+    const isShared = document.getElementById('isSharedBuilding')?.checked;
+    const selectedSharedUnits = isShared ? getSelectedSharedUnitIds() : [];
 
     document.querySelectorAll('#itemsTbody .item-row').forEach(row => {
         const qty = parseInt(row.querySelector('.qty-order-input')?.value || 0, 10) || 0;
@@ -473,6 +643,27 @@ function recalculatePoBudget() {
         const mode = row.querySelector('.rapbs-mode-select')?.value || 'YA';
         if (mode === 'TIDAK') {
             hasNonRapbs = true;
+        } else if (isShared) {
+            const shares = calculateEqualSharesJs(sub, selectedSharedUnits);
+            row.querySelectorAll('.shared-share-label').forEach(lbl => {
+                const uid = parseInt(lbl.dataset.unitId, 10);
+                lbl.textContent = 'Porsi: ' + formatRupiahJs(shares[uid] || 0);
+            });
+            row.querySelectorAll('.shared-rapbs-select').forEach(rSel => {
+                const uid = parseInt(rSel.dataset.unitId, 10);
+                const opt = rSel.selectedIndex >= 0 ? rSel.options[rSel.selectedIndex] : null;
+                if (rSel.value && opt) {
+                    const rid = rSel.value;
+                    const rem = parseFloat(opt.dataset.remaining || 0) || 0;
+                    const pos = opt.dataset.pos || '';
+                    const ket = opt.dataset.ket || '';
+                    const uLabel = rSel.closest('div')?.querySelector('span')?.textContent || ('Unit ' + uid);
+                    if (!requestedPerRapbs[rid]) {
+                        requestedPerRapbs[rid] = { pos: uLabel + ' - ' + pos, ket, rem, total: 0 };
+                    }
+                    requestedPerRapbs[rid].total += (shares[uid] || 0);
+                }
+            });
         } else {
             const rSel = row.querySelector('.rapbs-item-select');
             const opt = rSel && rSel.selectedIndex >= 0 ? rSel.options[rSel.selectedIndex] : null;
@@ -496,6 +687,9 @@ function recalculatePoBudget() {
     if (nonRapbsNotice) nonRapbsNotice.style.display = hasNonRapbs ? 'inline-block' : 'none';
 
     const overWarnings = [];
+    if (isShared && selectedSharedUnits.length < 2) {
+        overWarnings.push('PO Gedung Bersama wajib memilih minimal 2 unit sekolah.');
+    }
     Object.values(requestedPerRapbs).forEach(entry => {
         if (entry.total > entry.rem + 0.01) {
             overWarnings.push(`Pos ${entry.pos} (${entry.ket}): pengajuan ${formatRupiahJs(entry.total)} melebihi sisa RAPBS ${formatRupiahJs(entry.rem)}.`);
@@ -507,7 +701,7 @@ function recalculatePoBudget() {
     if (overWarnings.length > 0) {
         if (alertEl) {
             alertEl.style.display = 'block';
-            alertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i> OVER BUDGET — Tidak Dapat Diajukan:<ul style="margin:6px 0 0 18px;padding:0;">${overWarnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`;
+            alertEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-1"></i> OVER BUDGET / BLOKIR — Tidak Dapat Diajukan:<ul style="margin:6px 0 0 18px;padding:0;">${overWarnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`;
         }
         if (submitBtn) submitBtn.disabled = true;
     } else {
@@ -581,6 +775,10 @@ function onUnitChanged(unitId) {
     const uid = parseInt(unitId);
     updateDeliveryLocations(uid);
     updateAllRowsForUnit(uid);
+    if (document.getElementById('isSharedBuilding')?.checked) {
+        renderSharedUnitCheckboxes(uid);
+        onSharedUnitsChanged();
+    }
 
     // Update PO reference code if prefix is REQ/
     const poNumInput = document.getElementById('poNumberInput');
@@ -698,6 +896,7 @@ function addItemRow() {
             <select name="rapbs_item_id[${rowIndex}]" class="form-control rapbs-item-select" onchange="recalculatePoBudget()" required style="font-size: 11.5px; padding: 6px 4px;">
                 ${rapbsOptions}
             </select>
+            <div class="shared-rapbs-container" data-row-index="${rowIndex}" style="display: none;"></div>
             <div class="non-rapbs-badge" style="display: none; font-size: 11px; color: #92400e; background: #fef3c7; border: 1px solid #fde68a; border-radius: 6px; padding: 5px 8px; font-weight: 600;">
                 <i class="fa-solid fa-circle-info me-1"></i> Non-RAPBS: Diajukan ke Deputi &amp; Dir. Pendidikan
             </div>
@@ -756,6 +955,10 @@ function addItemRow() {
     `;
 
     tbody.appendChild(tr);
+    if (document.getElementById('isSharedBuilding')?.checked) {
+        const modeSel = tr.querySelector('.rapbs-mode-select');
+        if (modeSel) onRapbsModeChange(modeSel);
+    }
     rowIndex++;
     renumberRows();
 }

@@ -378,6 +378,12 @@ if (!function_exists('isNavActive')) {
                 </a>
             </div>
             <div class="nav-item">
+                <a href="<?= $baseUrl ?>/settings/smtp-deputi" class="nav-link <?= isNavActive('/settings/smtp-deputi', $currentPath) ?>">
+                    <i class="fa-solid fa-envelope-circle-check"></i>
+                    <span class="nav-text">Pengaturan SMTP Deputi</span>
+                </a>
+            </div>
+            <div class="nav-item">
                 <a href="<?= $baseUrl ?>/rekap/deputi" class="nav-link <?= isNavActive('/rekap/deputi', $currentPath) ?>">
                     <i class="fa-solid fa-table-list"></i>
                     <span class="nav-text">Rekap Indikator Unit</span>
