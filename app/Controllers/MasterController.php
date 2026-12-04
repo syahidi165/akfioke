@@ -4265,21 +4265,48 @@ class MasterController extends Controller {
 
         $hasHalaqahEntries = isset($subjectStats['halaqah_tahfidz']) || isset($subjectStats['halaqah_tahsin']);
         $seenClassSubIds = [];
-        foreach ($classSubjects as $csSub) {
-            $csId = (int)$csSub['id'];
-            if (isset($seenClassSubIds[$csId]) || isset($subjectStats[$csId])) {
-                continue;
+        $appendRadarSubjects = function(array $subs) use (&$radarLabels, &$radarScores, &$radarKkms, &$radarHasScore, &$seenClassSubIds, $subjectStats, $hasHalaqahEntries) {
+            foreach ($subs as $csSub) {
+                $csId = (int)$csSub['id'];
+                if (isset($seenClassSubIds[$csId]) || isset($subjectStats[$csId])) {
+                    continue;
+                }
+                $seenClassSubIds[$csId] = true;
+                $txt = strtoupper(trim(($csSub['name'] ?? '') . ' ' . ($csSub['code'] ?? '')));
+                $isCombinedTahta = str_contains($txt, 'TAHTA') || (str_contains($txt, 'TAHFIDZ') && str_contains($txt, 'TAHSIN'));
+                if ($isCombinedTahta && $hasHalaqahEntries) {
+                    continue;
+                }
+                if ($hasHalaqahEntries && (
+                    (isset($subjectStats['halaqah_tahfidz']) && str_contains($txt, 'TAHFIDZ') && !str_contains($txt, 'TAHSIN'))
+                    || (isset($subjectStats['halaqah_tahsin']) && str_contains($txt, 'TAHSIN') && !str_contains($txt, 'TAHFIDZ'))
+                )) {
+                    continue;
+                }
+                $radarLabels[] = $csSub['name'];
+                $radarScores[] = 0;
+                $radarKkms[] = (float)($csSub['kkm_score'] ?: 75);
+                $radarHasScore[] = false;
             }
-            $seenClassSubIds[$csId] = true;
-            $txt = strtoupper(trim(($csSub['name'] ?? '') . ' ' . ($csSub['code'] ?? '')));
-            $isCombinedTahta = str_contains($txt, 'TAHTA') || (str_contains($txt, 'TAHFIDZ') && str_contains($txt, 'TAHSIN'));
-            if ($isCombinedTahta && $hasHalaqahEntries) {
-                continue;
-            }
-            $radarLabels[] = $csSub['name'];
-            $radarScores[] = 0;
-            $radarKkms[] = (float)($csSub['kkm_score'] ?: 75);
-            $radarHasScore[] = false;
+        };
+
+        $appendRadarSubjects($classSubjects);
+
+        // Jika sudut poligon masih < 3 (misal kelas baru memetakan TAHTA saja), lengkapi dari master mapel unit
+        if (count($radarLabels) < 3) {
+            try {
+                $unitSubjects = Database::fetchAll(
+                    "SELECT sub.id, sub.name, sub.code, sub.type, COALESCE(dks.kkm_score, 75) AS kkm_score
+                     FROM subjects sub
+                     LEFT JOIN deputi_kpi_standards dks
+                       ON dks.unit_id = sub.unit_id AND dks.academic_year_id = ?
+                      AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(sub.deputi_kpi_category, '')))
+                     WHERE sub.unit_id = ?
+                     ORDER BY sub.type ASC, sub.name ASC",
+                    [$selectedTaId, $studentUnitId]
+                );
+                $appendRadarSubjects($unitSubjects);
+            } catch (\Throwable $e) {}
         }
 
         $subjectCount = count($subjectStats);
@@ -4294,6 +4321,15 @@ class MasterController extends Controller {
              WHERE student_id = ? AND academic_year_id = ?",
             [$studentId, $selectedTaId]
         );
+
+        // Jika sudut masih < 3 (misal unit KB/TK yang hanya memiliki Tahfidz & Tahsin), tambahkan sudut Kehadiran agar tetap berbentuk Radar Polygon
+        if (count($radarLabels) > 0 && count($radarLabels) < 3) {
+            $attPct = round((float)($attSummary['avg_pct'] ?? 0), 1);
+            $radarLabels[] = 'Kehadiran (%)';
+            $radarScores[] = $attPct;
+            $radarKkms[] = 90.0;
+            $radarHasScore[] = ($attPct > 0);
+        }
 
         $tahfidzSummary = Database::fetch(
             "SELECT COUNT(*) as total_setoran, COALESCE(SUM(lines_count), 0) as total_lines,

@@ -336,7 +336,8 @@ document.addEventListener('DOMContentLoaded', function() {
                             if (context.datasetIndex === 0 && hasScore[idx] === false) {
                                 return ' Nilai Siswa: Belum dinilai (0)';
                             }
-                            return ' ' + context.dataset.label + ': ' + context.parsed.r;
+                            const val = useRadar ? context.parsed.r : context.parsed.y;
+                            return ' ' + context.dataset.label + ': ' + (val ?? context.raw ?? 0);
                         }
                     }
                 }
