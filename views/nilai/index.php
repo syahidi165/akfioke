@@ -12,7 +12,9 @@ $months = [
 ];
 
 $totalSiswa = count($students);
-$kkmAktif = (float)($students[0]['kkm'] ?? 75.0);
+$isKkmLocked = !empty($isKkmLocked);
+$kpiStandard = $kpiStandard ?? null;
+$kkmAktif = (float)($effectiveKkm ?? ($students[0]['kkm'] ?? 75.0));
 $sudahDiisi = count(array_filter($students, fn($s) => $s['score'] !== null && $s['score'] !== ''));
 $belumDiisi = $totalSiswa - $sudahDiisi;
 $tuntasCount = count(array_filter($students, fn($s) => $s['score'] !== null && (float)$s['score'] >= $kkmAktif));
@@ -244,13 +246,26 @@ $rataKelas = $sudahDiisi > 0 ? round($totalNilaiSum / $sudahDiisi, 1) : 0;
 
                 <!-- KKM Bar -->
                 <div style="background: rgba(13, 148, 136, 0.05); border-bottom: 1px solid var(--border-color, #e2e8f0); padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px;">
-                    <div style="display: flex; align-items: center; gap: 12px;">
+                    <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
                         <span style="font-weight: 600; font-size: 0.9rem; color: var(--text-main, #0f172a);">
-                            <i class="fa-solid fa-sliders" style="color: #0d9488; margin-right: 4px;"></i> Standar KKM Mata Pelajaran:
+                            <i class="fa-solid <?= $isKkmLocked ? 'fa-lock' : 'fa-sliders' ?>" style="color: <?= $isKkmLocked ? '#7c3aed' : '#0d9488' ?>; margin-right: 4px;"></i> Standar KKM Mata Pelajaran:
                         </span>
                         <input type="number" step="0.1" min="0" max="100" name="kkm" id="kkmInput" 
-                               class="form-control" style="width: 100px; font-weight: 700; text-align: center; border-color: #0d9488;" 
-                               value="<?= $kkmAktif ?>" required onchange="updateAllStatuses()">
+                               class="form-control"
+                               style="width: 100px; font-weight: 700; text-align: center; border-color: <?= $isKkmLocked ? '#7c3aed' : '#0d9488' ?>; <?= $isKkmLocked ? 'background: #f1f5f9; color: #4c1d95; cursor: not-allowed;' : '' ?>" 
+                               value="<?= $kkmAktif ?>" required <?= $isKkmLocked ? 'readonly title="Terkunci mengikuti Standar KPI Deputi Pendidikan"' : 'onchange="updateAllStatuses()"' ?>>
+                        <?php if ($isKkmLocked && !empty($kpiStandard)): ?>
+                            <span class="badge" style="background: #f5f3ff; color: #6d28d9; border: 1px solid #ddd6fe; font-size: 0.78rem; padding: 5px 10px;">
+                                <i class="fa-solid fa-bullseye" style="margin-right: 4px;"></i>
+                                Mengikuti KPI Deputi: <strong><?= SecurityHelper::escape($kpiStandard['kpi_category']) ?></strong>
+                                (Target Lulus: <?= (int)$kpiStandard['target_achievement_pct'] ?>%) &bull; Terkunci
+                            </span>
+                        <?php else: ?>
+                            <span class="badge" style="background: #fffbeb; color: #b45309; border: 1px solid #fde68a; font-size: 0.76rem; padding: 5px 10px;">
+                                <i class="fa-solid fa-triangle-exclamation" style="margin-right: 4px;"></i>
+                                Mapel belum terhubung ke KPI Deputi (KKM manual, default 75)
+                            </span>
+                        <?php endif; ?>
                     </div>
                     <div style="font-size: 0.8rem; color: var(--text-muted, #64748b);">
                         <i class="fa-solid fa-circle-info" style="margin-right: 4px;"></i> Santri dengan nilai &ge; KKM dinyatakan <strong style="color: #10b981;">Tuntas</strong>, sedangkan di bawah KKM <strong style="color: #ef4444;">Remedial</strong>.

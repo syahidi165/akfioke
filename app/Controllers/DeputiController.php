@@ -1217,7 +1217,6 @@ class DeputiController extends Controller {
                  WHERE id = ?",
                 [$kpiCategory, $kkmScore, $targetPct, $desc, $id]
             );
-            $this->setFlash('success', 'Standar KPI KKM berhasil diperbarui.');
         } else {
             Database::execute(
                 "INSERT INTO deputi_kpi_standards 
@@ -1225,9 +1224,24 @@ class DeputiController extends Controller {
                  VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [$taId, $deputiUserId, $unitId, $kpiCategory, $kkmScore, $targetPct, $desc]
             );
-            $this->setFlash('success', 'Standar KPI KKM baru berhasil ditambahkan.');
         }
 
+        // Sinkronkan KKM pada seluruh nilai bulanan (termasuk bulan sebelumnya) yang mapelnya terhubung ke KPI ini
+        try {
+            Database::execute(
+                "UPDATE student_grades sg
+                 JOIN subjects s ON sg.subject_id = s.id
+                 SET sg.kkm = ?
+                 WHERE s.unit_id = ?
+                   AND sg.academic_year_id = ?
+                   AND UPPER(TRIM(COALESCE(s.deputi_kpi_category, ''))) = ?",
+                [$kkmScore, $unitId, $taId, $kpiCategory]
+            );
+        } catch (\Throwable $eSync) {
+            // Abaikan bila belum ada nilai
+        }
+
+        $this->setFlash('success', 'Standar KPI KKM berhasil disimpan dan KKM nilai bulanan mapel terkait otomatis diperbarui.');
         $this->redirect(Auth::baseUrl() . '/deputi/kpi-mutu?unit_id=' . $unitId);
     }
 

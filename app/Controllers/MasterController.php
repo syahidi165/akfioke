@@ -4773,6 +4773,23 @@ class MasterController extends Controller {
             }
             Database::execute("UPDATE subjects SET code = ?, name = ?, type = ?, deputi_kpi_category = ?, updated_at = NOW() WHERE id = ?", [$code, $name, $type, $deputiKpiCategory, $id]);
             AuditLog::log('UPDATE_SUBJECT', 'subjects', $id);
+            if (!empty($deputiKpiCategory)) {
+                try {
+                    $taId = Auth::academicYearId();
+                    $std = Database::fetch(
+                        "SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1",
+                        [$unitId, $taId, $deputiKpiCategory]
+                    );
+                    if ($std) {
+                        Database::execute(
+                            "UPDATE student_grades SET kkm = ? WHERE subject_id = ? AND academic_year_id = ?",
+                            [(float)$std['kkm_score'], $id, $taId]
+                        );
+                    }
+                } catch (\Throwable $eSync) {
+                    // Abaikan bila belum ada nilai
+                }
+            }
             $this->setFlash('success', 'Mata pelajaran berhasil diperbarui.');
         } else {
             Database::execute("INSERT INTO subjects (unit_id, code, name, type, deputi_kpi_category) VALUES (?, ?, ?, ?, ?)", [$unitId, $code, $name, $type, $deputiKpiCategory]);
@@ -5272,6 +5289,22 @@ class MasterController extends Controller {
             "UPDATE subjects SET deputi_kpi_category = ?, updated_at = NOW() WHERE id = ? AND unit_id = ?",
             [$newKpiVal, $subjectId, $unitId]
         );
+        if ($newKpiVal !== null) {
+            try {
+                $std = Database::fetch(
+                    "SELECT kkm_score FROM deputi_kpi_standards WHERE unit_id = ? AND academic_year_id = ? AND UPPER(TRIM(kpi_category)) = UPPER(TRIM(?)) LIMIT 1",
+                    [$unitId, $taId, $newKpiVal]
+                );
+                if ($std) {
+                    Database::execute(
+                        "UPDATE student_grades SET kkm = ? WHERE subject_id = ? AND academic_year_id = ?",
+                        [(float)$std['kkm_score'], $subjectId, $taId]
+                    );
+                }
+            } catch (\Throwable $eSync) {
+                // Abaikan bila belum ada nilai
+            }
+        }
         AuditLog::log(
             'UPDATE_SUBJECT_KPI',
             'subjects',
