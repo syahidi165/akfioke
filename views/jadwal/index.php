@@ -1304,15 +1304,18 @@ function openEditModal(cell) {
         document.getElementById('isHalaqahInput').value = '1';
         document.getElementById('editTeacherSelect').removeAttribute('required');
 
-        const count = parsedHalaqahs.length > 0 ? parsedHalaqahs.length : 3;
+        const count = parsedHalaqahs.length > 0 ? parsedHalaqahs.length : ((HALAQAH_BY_CLASS[classId] && HALAQAH_BY_CLASS[classId].length) ? Math.min(3, HALAQAH_BY_CLASS[classId].length) : 3);
         document.getElementById('halaqahCountSelect').value = count;
         updateHalaqahRows(count);
 
-        // Reset & Isi Data Halaqah
-        for (let i = 1; i <= 3; i++) {
-            const h = parsedHalaqahs.find(item => item.halaqah_number == i);
-            document.getElementById(`halaqahName${i}`).value = h ? h.halaqah_name : `Halaqah ${i}`;
-            document.getElementById(`halaqahTeacher${i}`).value = h ? h.teacher_id : '';
+        if (parsedHalaqahs.length > 0) {
+            for (let i = 1; i <= 3; i++) {
+                const h = parsedHalaqahs.find(item => item.halaqah_number == i);
+                document.getElementById(`halaqahName${i}`).value = h ? h.halaqah_name : `Halaqah ${i}`;
+                document.getElementById(`halaqahTeacher${i}`).value = h ? h.teacher_id : '';
+            }
+        } else {
+            autoFillHalaqahsFromCoordinator(classId);
         }
     } else {
         document.getElementById('tahfidzHalaqahSection').style.display = 'none';
@@ -1337,19 +1340,33 @@ function openEditModal(cell) {
 }
 
 // Populate Guru saat Mapel Berubah
+const HALAQAH_BY_CLASS = <?= json_encode($halaqahByClass ?? [], JSON_UNESCAPED_UNICODE) ?>;
+
+function autoFillHalaqahsFromCoordinator(classId) {
+    const list = (HALAQAH_BY_CLASS && HALAQAH_BY_CLASS[classId]) ? HALAQAH_BY_CLASS[classId] : [];
+    const cnt = list.length > 0 ? Math.min(3, list.length) : 3;
+    document.getElementById('halaqahCountSelect').value = String(cnt);
+    updateHalaqahRows(cnt);
+    for (let i = 1; i <= 3; i++) {
+        const h = list[i - 1];
+        document.getElementById(`halaqahName${i}`).value = h ? h.name : `Halaqah ${i}`;
+        document.getElementById(`halaqahTeacher${i}`).value = h ? h.teacher_id : '';
+    }
+}
+
 function handleSubjectChange(subjectId) {
     const subjOption = document.querySelector(`#editSubjectSelect option[value="${subjectId}"]`);
     const subjType = subjOption ? subjOption.getAttribute('data-type') : '';
     const subjName = subjOption ? subjOption.getAttribute('data-name') : '';
-    const isTahfidz = (subjType === 'Tahfidz' || subjType === 'Tahsin' || (subjName && (subjName.toLowerCase().includes('tahfidz') || subjName.toLowerCase().includes('tahsin'))));
+    const isTahfidz = (subjType === 'Tahfidz' || subjType === 'Tahsin' || (subjName && (subjName.toLowerCase().includes('tahfidz') || subjName.toLowerCase().includes('tahsin') || subjName.toLowerCase().includes('tahta'))));
 
     if (isTahfidz) {
         document.getElementById('tahfidzHalaqahSection').style.display = 'block';
         document.getElementById('singleTeacherSection').style.display = 'none';
         document.getElementById('isHalaqahInput').value = '1';
         document.getElementById('editTeacherSelect').removeAttribute('required');
-        document.getElementById('halaqahCountSelect').value = '3';
-        updateHalaqahRows(3);
+        const cid = parseInt(document.getElementById('editClassId')?.value || '0', 10);
+        autoFillHalaqahsFromCoordinator(cid);
     } else {
         document.getElementById('tahfidzHalaqahSection').style.display = 'none';
         document.getElementById('singleTeacherSection').style.display = 'block';

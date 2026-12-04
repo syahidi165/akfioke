@@ -4850,6 +4850,8 @@ class MasterController extends Controller {
             $scheduleCounts = [];
         }
 
+        $halaqahByClass = TahfidzController::getClassHalaqahMap((int)$unitId, (int)$taId);
+
         $this->view('master/subjects', [
             'pageTitle'      => 'Mata Pelajaran & Penugasan Guru Pengampu',
             'subjects'       => $subjects,
@@ -4858,7 +4860,8 @@ class MasterController extends Controller {
             'assignments'    => $assignments,
             'unitId'         => $unitId,
             'kpiStandards'   => $kpiStandards,
-            'scheduleCounts' => $scheduleCounts
+            'scheduleCounts' => $scheduleCounts,
+            'halaqahByClass' => $halaqahByClass
         ]);
     }
 
@@ -5276,11 +5279,79 @@ class MasterController extends Controller {
                )",
             [$employeeId, $unitId, $unitId]
         );
-        $sub = Database::fetch("SELECT id, name FROM subjects WHERE id = ? AND unit_id = ?", [$subjectId, $unitId]);
+        $sub = Database::fetch("SELECT id, name, code, type FROM subjects WHERE id = ? AND unit_id = ?", [$subjectId, $unitId]);
         $cls = Database::fetch("SELECT id, name FROM classes WHERE id = ? AND unit_id = ? AND academic_year_id = ?", [$classId, $unitId, $taId]);
 
         if (!$emp || !$sub || !$cls) {
             $this->sendJsonResponse(['ok' => false, 'message' => 'Guru, mata pelajaran, atau kelas bukan milik unit sekolah ini.'], 422);
+        }
+
+        // Jika mapel TAHTA/Tahfidz dan kelas sudah memiliki guru Halaqah dari Koordinator Tahfidz, tarik seluruh guru halaqah otomatis
+        $halaqahTeachersForClass = [];
+        if (TahfidzController::isTahtaOrTahfidzSubject($sub)) {
+            $hMap = TahfidzController::getClassHalaqahMap((int)$unitId, (int)$taId);
+            if (!empty($hMap[$classId])) {
+                $halaqahTeachersForClass = array_values(array_unique(array_column($hMap[$classId], 'teacher_id')));
+            }
+        }
+
+        if (!empty($halaqahTeachersForClass)) {
+            $existingRows = Database::fetchAll(
+                "SELECT id, employee_id, deputi_kpi_category
+                 FROM teacher_subjects
+                 WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
+                [$subjectId, $classId, $taId]
+            );
+            $kpiOverride = null;
+            $existingEmpIds = [];
+            foreach ($existingRows as $er) {
+                $existingEmpIds[] = (int)$er['employee_id'];
+                if ($kpiOverride === null && !empty($er['deputi_kpi_category'])) {
+                    $kpiOverride = $er['deputi_kpi_category'];
+                }
+            }
+            foreach ($existingRows as $er) {
+                if (!in_array((int)$er['employee_id'], $halaqahTeachersForClass, true)) {
+                    Database::execute("DELETE FROM teacher_subjects WHERE id = ?", [(int)$er['id']]);
+                }
+            }
+            $syncedIds = [];
+            foreach ($halaqahTeachersForClass as $hEmpId) {
+                if (!in_array($hEmpId, $existingEmpIds, true)) {
+                    Database::execute(
+                        "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id, deputi_kpi_category)
+                         VALUES (?, ?, ?, ?, ?)",
+                        [$hEmpId, $subjectId, $classId, $taId, $kpiOverride]
+                    );
+                    $syncedIds[] = (int)Database::lastInsertId();
+                } else {
+                    foreach ($existingRows as $er) {
+                        if ((int)$er['employee_id'] === $hEmpId) {
+                            $syncedIds[] = (int)$er['id'];
+                            break;
+                        }
+                    }
+                }
+            }
+            $syncedRows = [];
+            foreach ($syncedIds as $sidRow) {
+                $r = $this->fetchTeacherSubjectRow($sidRow);
+                if ($r) $syncedRows[] = $r;
+            }
+            AuditLog::log('ASSIGN_TEACHER_SUBJECT_HALAQAH_SYNC', 'teacher_subjects', $syncedIds[0] ?? 0, null, [
+                'subject' => $sub['name'],
+                'class'   => $cls['name'],
+                'teachers_count' => count($syncedRows)
+            ]);
+            $schedCount = $this->getUnitScheduleCount($unitId, $taId, $classId, $subjectId);
+            $this->sendJsonResponse([
+                'ok'                       => true,
+                'assignment'               => $syncedRows[0] ?? null,
+                'synced_halaqah_teachers'  => $syncedRows,
+                'replaced'                 => !empty($existingRows),
+                'previous'                 => null,
+                'schedule_count'           => $schedCount
+            ]);
         }
 
         $existing = Database::fetch(
@@ -5363,7 +5434,15 @@ class MasterController extends Controller {
             $this->sendJsonResponse(['ok' => false, 'message' => 'Data penugasan tidak ditemukan atau bukan milik unit ini.'], 404);
         }
 
-        Database::execute("DELETE FROM teacher_subjects WHERE id = ?", [(int)$ts['id']]);
+        $unassignAllForSubject = !empty($_POST['unassign_all_for_subject']);
+        if ($unassignAllForSubject && (int)$ts['subject_id'] > 0 && (int)$ts['class_id'] > 0) {
+            Database::execute(
+                "DELETE FROM teacher_subjects WHERE subject_id = ? AND class_id = ? AND academic_year_id = ?",
+                [(int)$ts['subject_id'], (int)$ts['class_id'], $taId]
+            );
+        } else {
+            Database::execute("DELETE FROM teacher_subjects WHERE id = ?", [(int)$ts['id']]);
+        }
         AuditLog::log('UNASSIGN_TEACHER_SUBJECT', 'teacher_subjects', (int)$ts['id'], null, [
             'teacher' => $ts['teacher_name'],
             'subject' => $ts['subject_name'],
@@ -5371,8 +5450,9 @@ class MasterController extends Controller {
         ]);
 
         $this->sendJsonResponse([
-            'ok'      => true,
-            'deleted' => $ts
+            'ok'             => true,
+            'deleted'        => $ts,
+            'unassigned_all' => $unassignAllForSubject
         ]);
     }
 

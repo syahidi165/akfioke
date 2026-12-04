@@ -127,6 +127,58 @@ if (strpos($waNumber, '0') === 0) {
 </div>
 <?php endif; ?>
 
+<?php if (!empty($akfiTemplatesInfo)): ?>
+<!-- KARTU TEMPLATE PENILAIAN KINERJA (AKFI) AKTIF -->
+<div class="card" style="background: linear-gradient(135deg, #f0fdfa 0%, #eff6ff 100%); border: 1px solid #99f6e4; border-radius: 12px; margin-bottom: 24px; box-shadow: 0 2px 8px rgba(13, 148, 136, 0.08);">
+    <div class="card-header" style="background: transparent; border-bottom: 1px solid rgba(13, 148, 136, 0.18); padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+        <h3 class="card-title" style="margin: 0; font-size: 15px; font-weight: 800; color: #0f766e; display: flex; align-items: center; gap: 8px;">
+            <i class="fa-solid fa-award" style="color: #0d9488;"></i> Template Penilaian Kinerja (AKFI) Aktif
+        </h3>
+        <a href="<?= \Core\Auth::baseUrl() ?>/akfi/pribadi" class="btn btn-sm btn-primary" style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
+            <i class="fa-solid fa-file-contract"></i> Buka Rapor AKFI Pribadi
+        </a>
+    </div>
+    <div class="card-body" style="padding: 16px 20px;">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px;">
+            <?php foreach ($akfiTemplatesInfo as $tplInfo): ?>
+                <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                        <span style="font-size: 12px; font-weight: 700; color: #475569;">
+                            <i class="fa-solid fa-school" style="color: #0d9488; margin-right: 4px;"></i>
+                            <?= SecurityHelper::escape($tplInfo['unit_name']) ?>
+                        </span>
+                        <span class="badge" style="background: <?= $tplInfo['is_homebase'] ? '#ecfdf5' : '#eef2ff' ?>; color: <?= $tplInfo['is_homebase'] ? '#047857' : '#4338ca' ?>; border: 1px solid <?= $tplInfo['is_homebase'] ? '#a7f3d0' : '#c7d2fe' ?>; font-size: 11px;">
+                            <?= $tplInfo['is_homebase'] ? 'Unit Induk' : 'Lintas Unit' ?>
+                        </span>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <span style="font-size: 15px; font-weight: 800; color: #0f172a;">
+                            <?= SecurityHelper::escape($tplInfo['position_name']) ?>
+                        </span>
+                        <code style="background: #f1f5f9; color: #334155; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700;">
+                            <?= SecurityHelper::escape($tplInfo['position_code']) ?>
+                        </code>
+                    </div>
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; color: #475569; padding-top: 6px; border-top: 1px dashed #e2e8f0;">
+                        <span>
+                            Bobot: <strong>Kinerja <?= $tplInfo['bobot_kinerja'] ?>%</strong> &bull;
+                            <strong>Sikap <?= $tplInfo['bobot_sikap'] ?>%</strong> &bull;
+                            <strong>Absensi <?= $tplInfo['bobot_absensi'] ?>%</strong>
+                        </span>
+                        <span class="badge badge-info" style="font-size: 11px;">
+                            Status: <?= SecurityHelper::escape($tplInfo['status']) ?>
+                            <?php if ($tplInfo['total_score'] !== null && (float)$tplInfo['total_score'] > 0): ?>
+                                (<?= number_format((float)$tplInfo['total_score'], 1) ?> / <?= SecurityHelper::escape($tplInfo['letter_grade'] ?? '-') ?>)
+                            <?php endif; ?>
+                        </span>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
 <div class="grid-cols-3" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; margin-bottom: 24px;">
     <!-- INFORMASI BIODATA UTAMA -->
     <div class="card" style="box-shadow: 0 2px 8px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; border-radius: 12px;">

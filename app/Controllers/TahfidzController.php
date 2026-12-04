@@ -867,7 +867,114 @@ class TahfidzController extends Controller {
     // --- 4. HALAQAH SISWA & BASELINE 3X SETAHUN ---
     private static bool $halaqahClassChecked = false;
 
-    private function ensureHalaqahClassColumn(): void {
+    /**
+     * Cek apakah mapel termasuk kelompok TAHTA / Tahfidz / Tahsin.
+     */
+    public static function isTahtaOrTahfidzSubject(array $sub): bool {
+        $type = strtoupper(trim((string)($sub['type'] ?? '')));
+        $text = strtoupper(trim(($sub['name'] ?? '') . ' ' . ($sub['code'] ?? '')));
+        return in_array($type, ['TAHFIDZ', 'TAHSIN', 'TAHTA'], true)
+            || str_contains($text, 'TAHTA')
+            || str_contains($text, 'TAHFIDZ')
+            || str_contains($text, 'TAHSIN');
+    }
+
+    /**
+     * Ambil daftar Halaqah Santri & Guru Pengampu aktif per kelas pada unit & TA tertentu.
+     */
+    public static function getClassHalaqahMap(int $unitId, int $taId): array {
+        self::ensureHalaqahClassColumn();
+        $rows = Database::fetchAll(
+            "SELECT h.id, h.name, h.class_id, h.tutor_employee_id AS teacher_id, e.nama AS teacher_name
+             FROM tahfidz_halaqah h
+             JOIN employees e ON h.tutor_employee_id = e.id AND e.is_deleted = 0 AND e.status = 'Aktif'
+             WHERE h.unit_id = ? AND h.academic_year_id = ? AND h.type = 'Siswa' AND h.class_id IS NOT NULL
+             ORDER BY h.id ASC",
+            [$unitId, $taId]
+        );
+        $map = [];
+        foreach ($rows as $r) {
+            $cid = (int)$r['class_id'];
+            $map[$cid][] = [
+                'id'           => (int)$r['id'],
+                'name'         => $r['name'],
+                'teacher_id'   => (int)$r['teacher_id'],
+                'teacher_name' => $r['teacher_name']
+            ];
+        }
+        return $map;
+    }
+
+    /**
+     * Sinkronkan daftar guru halaqah dari Koordinator Tahfidz ke teacher_subjects untuk mapel TAHTA/Tahfidz yang sudah terpasang di kelas.
+     */
+    public static function syncHalaqahTeachersToClassSubjects(int $unitId, int $taId, ?int $onlyClassId = null): void {
+        $subjects = Database::fetchAll("SELECT id, name, code, type FROM subjects WHERE unit_id = ?", [$unitId]);
+        $tahtaSubjectIds = [];
+        foreach ($subjects as $s) {
+            $txt = strtoupper(trim(($s['name'] ?? '') . ' ' . ($s['code'] ?? '')));
+            if (str_contains($txt, 'TAHTA') || (str_contains($txt, 'TAHFIDZ') && str_contains($txt, 'TAHSIN'))) {
+                $tahtaSubjectIds[] = (int)$s['id'];
+            }
+        }
+        if (empty($tahtaSubjectIds)) {
+            foreach ($subjects as $s) {
+                if (self::isTahtaOrTahfidzSubject($s)) {
+                    $tahtaSubjectIds[] = (int)$s['id'];
+                }
+            }
+        }
+        if (empty($tahtaSubjectIds)) {
+            return;
+        }
+
+        $halaqahMap = self::getClassHalaqahMap($unitId, $taId);
+        $targetClassIds = $onlyClassId !== null && $onlyClassId > 0
+            ? [$onlyClassId]
+            : array_keys($halaqahMap);
+
+        foreach ($targetClassIds as $cid) {
+            $teachersInClass = array_values(array_unique(array_column($halaqahMap[$cid] ?? [], 'teacher_id')));
+            if (empty($teachersInClass)) {
+                continue;
+            }
+            foreach ($tahtaSubjectIds as $subId) {
+                $existingRows = Database::fetchAll(
+                    "SELECT id, employee_id, deputi_kpi_category
+                     FROM teacher_subjects
+                     WHERE class_id = ? AND subject_id = ? AND academic_year_id = ?",
+                    [$cid, $subId, $taId]
+                );
+                if (empty($existingRows)) {
+                    continue;
+                }
+                $kpiOverride = null;
+                $existingEmpIds = [];
+                foreach ($existingRows as $er) {
+                    $existingEmpIds[] = (int)$er['employee_id'];
+                    if ($kpiOverride === null && !empty($er['deputi_kpi_category'])) {
+                        $kpiOverride = $er['deputi_kpi_category'];
+                    }
+                }
+                foreach ($existingRows as $er) {
+                    if (!in_array((int)$er['employee_id'], $teachersInClass, true)) {
+                        Database::execute("DELETE FROM teacher_subjects WHERE id = ?", [(int)$er['id']]);
+                    }
+                }
+                foreach ($teachersInClass as $tEmpId) {
+                    if (!in_array($tEmpId, $existingEmpIds, true)) {
+                        Database::execute(
+                            "INSERT INTO teacher_subjects (employee_id, subject_id, class_id, academic_year_id, deputi_kpi_category)
+                             VALUES (?, ?, ?, ?, ?)",
+                            [$tEmpId, $subId, $cid, $taId, $kpiOverride]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    public static function ensureHalaqahClassColumn(): void {
         if (self::$halaqahClassChecked) {
             return;
         }
@@ -1042,6 +1149,7 @@ class TahfidzController extends Controller {
                     $addedCount++;
                 }
             }
+            self::syncHalaqahTeachersToClassSubjects((int)$unitId, (int)$taId, (int)$classId);
             $msg = "Halaqah '{$name}' berhasil dibuat ({$addedCount} santri ditambahkan).";
             if ($skippedDiffClass > 0) {
                 $msg .= " {$skippedDiffClass} santri dilewati karena berbeda kelas.";
@@ -1140,6 +1248,10 @@ class TahfidzController extends Controller {
         AuditLog::log('UPDATE_HALAQAH_SISWA', 'tahfidz_halaqah', $id, $hq, [
             'name' => $name, 'class_id' => $classId, 'tutor_id' => $tutorId, 'removed' => $removedCount, 'added' => $addedCount
         ]);
+        self::syncHalaqahTeachersToClassSubjects((int)$unitId, (int)$taId, (int)$classId);
+        if (!empty($hq['class_id']) && (int)$hq['class_id'] !== (int)$classId) {
+            self::syncHalaqahTeachersToClassSubjects((int)$unitId, (int)$taId, (int)$hq['class_id']);
+        }
 
         $msg = "Halaqah '{$name}' berhasil diperbarui.";
         if ($addedCount > 0 || $removedCount > 0) {
@@ -1176,6 +1288,7 @@ class TahfidzController extends Controller {
         AuditLog::log('CREATE_HALAQAH_SISWA', 'tahfidz_halaqah', $hqId, null, [
             'name' => $name, 'class_id' => $classId, 'tutor_id' => $tutorId
         ]);
+        self::syncHalaqahTeachersToClassSubjects((int)$unitId, (int)$taId, (int)$classId);
 
         $this->sendTahfidzJson([
             'ok'      => true,
@@ -1365,6 +1478,9 @@ class TahfidzController extends Controller {
 
         // Hapus halaqah
         Database::execute("DELETE FROM tahfidz_halaqah WHERE id = ?", [$id]);
+        if (!empty($hq['class_id'])) {
+            self::syncHalaqahTeachersToClassSubjects((int)$unitId, (int)($hq['academic_year_id'] ?? Auth::academicYearId()), (int)$hq['class_id']);
+        }
 
         AuditLog::log('DELETE_HALAQAH_SISWA', 'tahfidz_halaqah', $id, $hq, null);
         $this->setFlash('success', "Halaqah '{$hq['name']}' berhasil dihapus.");

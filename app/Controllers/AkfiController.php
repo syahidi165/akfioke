@@ -276,6 +276,29 @@ class AkfiController extends Controller {
             );
         }
 
+        // Koreksi otomatis ringan jika draf KB/TK masih kosong namun sempat tercatat sebagai GURU_WALAS (3)
+        if ($assessment && ($assessment['status'] ?? '') === 'Draft' && empty($assessment['items_json']) && (int)$assessment['template_id'] === 3) {
+            $uRolesForTarget = [];
+            foreach ($assignedUnits as $au) {
+                if ((int)$au['unit_id'] === (int)$assessment['unit_id']) {
+                    $uRolesForTarget = $au['roles'] ?? [];
+                    break;
+                }
+            }
+            $expectedTplId = self::resolveTemplateForEmployee($emp, (int)$assessment['unit_id'], $uRolesForTarget);
+            if ($expectedTplId === 4) {
+                Database::execute("UPDATE akfi_assessments SET template_id = 4 WHERE id = ?", [(int)$assessment['id']]);
+                $tplRow = Database::fetch("SELECT position_name, bobot_kinerja, bobot_sikap, bobot_absensi FROM akfi_templates WHERE id = 4");
+                $assessment['template_id'] = 4;
+                if ($tplRow) {
+                    $assessment['position_name'] = $tplRow['position_name'];
+                    $assessment['bobot_kinerja'] = $tplRow['bobot_kinerja'];
+                    $assessment['bobot_sikap']   = $tplRow['bobot_sikap'];
+                    $assessment['bobot_absensi'] = $tplRow['bobot_absensi'];
+                }
+            }
+        }
+
         // Ambil item template indikator
         $items = Database::fetchAll(
             "SELECT * FROM akfi_template_items WHERE template_id = ? ORDER BY section ASC, order_num ASC",
@@ -2117,25 +2140,29 @@ class AkfiController extends Controller {
         ExportHelper::pdf($html, 'Rapor_Gabungan_AKFI_' . ($emp['nipy'] ?? $empId) . '_' . date('Ymd'), 'A4', 'portrait', true);
     }
 
-    // Helper: auto matching template for employee position
-    private function matchTemplateForEmployee(array $emp, ?int $targetUnitId = null, array $unitRoleNames = []): int {
+    // Helper: auto matching template for employee position (dapat dipanggil dari ProfileController)
+    public static function resolveTemplateForEmployee(array $emp, ?int $targetUnitId = null, array $unitRoleNames = []): int {
         $pos = strtoupper($emp['position'] ?? $emp['level_posisi'] ?? '');
         $homebaseUnitId = (int)($emp['unit_id'] ?? 3);
         $unitId = $targetUnitId ?: $homebaseUnitId;
         $empId = (int)($emp['id'] ?? 0);
         $userId = (int)($emp['user_id'] ?? 0);
 
-        $unit = Database::fetch("SELECT level FROM units WHERE id = ?", [$unitId]);
+        $unit = Database::fetch("SELECT level, code, name FROM units WHERE id = ?", [$unitId]);
         $lvl = strtoupper((string)($unit['level'] ?? 'SD'));
+        $unitCodeName = strtoupper((string)(($unit['code'] ?? '') . ' ' . ($unit['name'] ?? '')));
+        $isKbTkUnit = ($lvl === 'TK' || $lvl === 'KB' || str_contains($lvl, 'TK') || str_contains($lvl, 'KB') || str_contains($lvl, 'PAUD')
+            || preg_match('/\b(TK|KB|PAUD)\b/', $unitCodeName));
 
         // Jika matching khusus untuk penugasan lintas unit (unit berbeda dari homebase)
         if ($targetUnitId !== null && $targetUnitId > 0 && $targetUnitId !== $homebaseUnitId) {
             if (in_array('kepala_sekolah', $unitRoleNames, true)) {
-                if ($lvl === 'TK' || $lvl === 'KB') return 9;
+                if ($isKbTkUnit) return 9;
                 if ($lvl === 'SMP' || $lvl === 'SMA') return 10;
                 return 8;
             }
             if (in_array('walas', $unitRoleNames, true)) {
+                if ($isKbTkUnit || in_array('guru_tk', $unitRoleNames, true)) return 4;
                 return 3;
             }
             if (in_array('guru_tahfidz', $unitRoleNames, true)) {
@@ -2200,6 +2227,9 @@ class AkfiController extends Controller {
         }
 
         if ($isWalasClass || $hasWalasRole || str_contains($pos, 'WALI KELAS') || str_contains($pos, 'WALAS')) {
+            if ($isKbTkUnit) {
+                return 4; // Guru TK / KB tetap memakai template GURU_TK
+            }
             return 3;
         }
 
@@ -2229,6 +2259,10 @@ class AkfiController extends Controller {
         if ($lvl === 'TK' || $lvl === 'KB') return 4;
 
         return 1; // Guru Mapel SD/SMP/SMA
+    }
+
+    private function matchTemplateForEmployee(array $emp, ?int $targetUnitId = null, array $unitRoleNames = []): int {
+        return self::resolveTemplateForEmployee($emp, $targetUnitId, $unitRoleNames);
     }
 
     // Helper: auto data collector for all positions

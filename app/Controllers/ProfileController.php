@@ -123,6 +123,83 @@ class ProfileController extends Controller {
             ? Database::fetchAll("SELECT * FROM employee_badges WHERE employee_id = ? ORDER BY awarded_at DESC", [$employee['id']])
             : [];
 
+        // 4. Informasi Template AKFI Aktif Pegawai (termasuk lintas unit)
+        $akfiTemplatesInfo = [];
+        if (!empty($employee['id']) && !$isYayasan) {
+            $taId = Auth::academicYearId();
+            $empId = (int)$employee['id'];
+            $homeUnitId = (int)($employee['unit_id'] ?? 0);
+
+            $unitRolesMap = [];
+            if ($homeUnitId > 0) {
+                $unitRolesMap[$homeUnitId] = [];
+            }
+            if (!empty($employee['user_id'])) {
+                $urRows = Database::fetchAll(
+                    "SELECT COALESCE(ur.unit_id, 0) AS u_id, r.name AS role_name
+                     FROM user_roles ur
+                     JOIN roles r ON ur.role_id = r.id
+                     WHERE ur.user_id = ?",
+                    [(int)$employee['user_id']]
+                );
+                foreach ($urRows as $ur) {
+                    $uId = (int)$ur['u_id'];
+                    if ($uId > 0) {
+                        $unitRolesMap[$uId][] = $ur['role_name'];
+                    } elseif ($homeUnitId > 0) {
+                        $unitRolesMap[$homeUnitId][] = $ur['role_name'];
+                    }
+                }
+            }
+
+            foreach ($unitRolesMap as $uId => $uRoleNames) {
+                $uRow = Database::fetch("SELECT id, code, name FROM units WHERE id = ? AND is_active = 1 AND deleted_at IS NULL", [$uId]);
+                if (!$uRow) continue;
+
+                $assess = Database::fetch(
+                    "SELECT id, template_id, status, total_score, letter_grade
+                     FROM akfi_assessments
+                     WHERE employee_id = ? AND unit_id = ? AND academic_year_id = ?
+                     LIMIT 1",
+                    [$empId, $uId, $taId]
+                );
+
+                $tplId = AkfiController::resolveTemplateForEmployee($employee, $uId, $uRoleNames);
+                if ($assess && !empty($assess['template_id'])) {
+                    // Jika masih Draft kosong dan resolveTemplateForEmployee mengembalikan GURU_TK (4) untuk KB/TK
+                    if (($assess['status'] ?? '') === 'Draft' && (int)$assess['template_id'] === 3 && $tplId === 4) {
+                        $tplId = 4;
+                    } else {
+                        $tplId = (int)$assess['template_id'];
+                    }
+                }
+
+                $tplRow = Database::fetch(
+                    "SELECT id, position_code, position_name, bobot_kinerja, bobot_sikap, bobot_absensi
+                     FROM akfi_templates
+                     WHERE id = ?",
+                    [$tplId]
+                );
+                if (!$tplRow) continue;
+
+                $akfiTemplatesInfo[] = [
+                    'unit_id'       => $uId,
+                    'unit_code'     => $uRow['code'],
+                    'unit_name'     => $uRow['name'],
+                    'is_homebase'   => ($uId === $homeUnitId),
+                    'template_id'   => (int)$tplRow['id'],
+                    'position_code' => $tplRow['position_code'],
+                    'position_name' => $tplRow['position_name'],
+                    'bobot_kinerja' => (float)$tplRow['bobot_kinerja'],
+                    'bobot_sikap'   => (float)$tplRow['bobot_sikap'],
+                    'bobot_absensi' => (float)$tplRow['bobot_absensi'],
+                    'status'        => $assess['status'] ?? 'Belum Dibuat',
+                    'total_score'   => $assess['total_score'] ?? null,
+                    'letter_grade'  => $assess['letter_grade'] ?? null,
+                ];
+            }
+        }
+
         $this->view('profile/index', [
             'pageTitle'           => 'Profil Pengguna - ' . ($employee['nama'] ?? $user['full_name']),
             'user'                => $user,
@@ -133,7 +210,8 @@ class ProfileController extends Controller {
             'teachingAssignments' => $teachingAssignments,
             'waliKelasList'       => $waliKelasList,
             'assignedAssets'      => $assignedAssets,
-            'employeeBadges'      => $employeeBadges
+            'employeeBadges'      => $employeeBadges,
+            'akfiTemplatesInfo'   => $akfiTemplatesInfo
         ]);
     }
 

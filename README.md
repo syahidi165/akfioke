@@ -1,7 +1,7 @@
 # MASEKO / AKFIOKE — Sistem Manajemen Sekolah Terpadu & Penilaian Kinerja (AKFI)
 ### Yayasan Islam Al Kahfi Batam
 
-> *Terakhir diperbarui: 04 Desember 2026 (Sinkronisasi codebase hingga Auto-Konversi Baris Tahfidz Rumus A Terkunci & Koleksi Otomatis Nilai Tahfidz/Tahsin Halaqah ke Ledger/Rapor/Profil Siswa, Halaqah Santri Drag-and-Drop 1 Kelas + Auto-Nama Kelas-Guru `/tahfidz/halaqah-siswa`, Isolasi Unit Target Capaian Tahfidz `/tahfidz/target-siswa`, Input Banyak Mapel Sekaligus `/subjects/save-bulk`, Penugasan Lintas Unit Sarpras & TU, SMTP Deputi `/settings/smtp-deputi`, PO Gedung Bersama Multi-Unit, Inventaris Aset Bersama Terpisah, & Sinkronisasi KKM Guru Mapel)*
+> *Terakhir diperbarui: 04 Desember 2026 (Sinkronisasi codebase hingga Prioritas Template AKFI `GURU_TK` & Kartu Template AKFI di Profil `/profile`, Auto-Tarik Guru Halaqah Koordinator Tahfidz ke Mapel `TAHTA` `/subjects` & `/jadwal/kelas`, Auto-Konversi Baris Tahfidz Rumus A Terkunci & Koleksi Otomatis Nilai Tahfidz/Tahsin Halaqah ke Ledger/Rapor/Profil Siswa, Halaqah Santri Drag-and-Drop 1 Kelas, & Sinkronisasi KKM Guru Mapel)*
 
 Aplikasi web enterprise yang dikembangkan khusus untuk **Yayasan Islam Al Kahfi Batam** menggunakan **PHP 8.x Native + MariaDB/MySQL**, dirancang responsif dengan orientasi **Sidebar**, dukungan **Progressive Web App (PWA)**, multi-role switcher, **Delegasi Izin Switch Akun**, filter **Tahun Ajaran & Semester (Opsi B: 1 TA = 2 Semester Juli–Juni)** global, penyimpanan multi-tier (**Hot & Cold Storage NAS**), serta berjalan secara **offline-ready** tanpa ketergantungan CDN eksternal.
 

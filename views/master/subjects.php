@@ -1164,7 +1164,8 @@ const POS_DATA = {
     classes: <?= json_encode(array_values($classes), JSON_UNESCAPED_UNICODE) ?>,
     assignments: <?= json_encode(array_values($assignments), JSON_UNESCAPED_UNICODE) ?>,
     kpiStandards: <?= json_encode(array_values($kpiStandards), JSON_UNESCAPED_UNICODE) ?>,
-    scheduleCounts: <?= json_encode($scheduleCounts, JSON_UNESCAPED_UNICODE) ?>
+    scheduleCounts: <?= json_encode($scheduleCounts, JSON_UNESCAPED_UNICODE) ?>,
+    halaqahByClass: <?= json_encode($halaqahByClass ?? [], JSON_UNESCAPED_UNICODE) ?>
 };
 
 let teacherFilterMode = 'all';
@@ -1594,7 +1595,26 @@ function renderClassBoard() {
             pendingSubs = pendingSubs.filter(ps => ((ps.name || '') + ' ' + (ps.code || '')).toLowerCase().includes(q));
         }
 
-        const slotsHtml = classAsgs.map(asg => {
+        // Kelompokkan multi-guru Halaqah untuk mapel TAHTA/Tahfidz/Tahsin agar tampil sebagai 1 kartu rapi
+        const groupedSlots = [];
+        const seenMultiKey = {};
+        classAsgs.forEach(asg => {
+            const subText = ((asg.subject_name || '') + ' ' + (asg.subject_code || '') + ' ' + (asg.subject_type || '')).toUpperCase();
+            const isTahta = subText.includes('TAHTA') || subText.includes('TAHFIDZ') || subText.includes('TAHSIN');
+            const hList = (POS_DATA.halaqahByClass && POS_DATA.halaqahByClass[classId]) ? POS_DATA.halaqahByClass[classId] : [];
+            const key = classId + '_' + asg.subject_id;
+            if (isTahta && hList.length > 0) {
+                if (!seenMultiKey[key]) {
+                    seenMultiKey[key] = true;
+                    groupedSlots.push({ primary: asg, halaqahs: hList, isAutoHalaqah: true });
+                }
+            } else {
+                groupedSlots.push({ primary: asg, halaqahs: [], isAutoHalaqah: false });
+            }
+        });
+
+        const slotsHtml = groupedSlots.map(item => {
+            const asg = item.primary;
             const schedCount = Number(POS_DATA.scheduleCounts[classId + '_' + asg.subject_id] || 0);
             const isCross = asg.emp_unit_id && Number(asg.emp_unit_id) !== Number(POS_DATA.unitId);
             const ovKpi = asg.override_kpi_category || '';
@@ -1611,6 +1631,17 @@ function renderClassBoard() {
                     </select>
                 </div>`;
             }
+            const teacherDisplayHtml = item.isAutoHalaqah
+                ? `<div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+                        <span class="badge" style="background:rgba(13,148,136,0.14); color:#0f766e; font-size:10px; font-weight:700;" title="Guru ditarik otomatis dari Halaqah Koordinator Tahfidz">
+                            <i class="fa-solid fa-link"></i> Auto Halaqah (${item.halaqahs.length} Guru)
+                        </span>
+                        ${item.halaqahs.map(h => `<span style="font-size:11px; background:#f1f5f9; color:#0f172a; padding:1px 6px; border-radius:4px; border:1px solid #cbd5e1; font-weight:600;">${esc(h.teacher_name)}</span>`).join('')}
+                   </div>`
+                : `<div style="font-size:0.78rem; color:#0f766e; font-weight:600; margin-top:2px;">
+                        <i class="fa-solid fa-user-tie"></i> ${esc(asg.teacher_name)}
+                        ${isCross ? `<span style="color:#0284c7; font-size:10px;">(Lintas: ${esc(asg.homebase_unit_code || 'Unit Lain')})</span>` : ''}
+                   </div>`;
             return `<div class="pos-slot ${slotCatClass(asg.subject_type)}"
                 id="slot-${classId}-${asg.subject_id}"
                 ondragover="onSlotDragOver(event, this, true)"
@@ -1623,18 +1654,15 @@ function renderClassBoard() {
                         <span class="badge ${typeBadgeClass(asg.subject_type)}" style="font-size:10px; padding:1px 6px;">${esc(asg.subject_type)}</span>
                         ${schedCount > 0 ? `<span title="Sudah dipakai di ${schedCount} jam jadwal pelajaran" style="font-size:10px; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:999px; font-weight:600;"><i class="fa-regular fa-calendar-check"></i> ${schedCount} jam</span>` : ''}
                     </div>
-                    <div style="font-size:0.78rem; color:#0f766e; font-weight:600; margin-top:2px;">
-                        <i class="fa-solid fa-user-tie"></i> ${esc(asg.teacher_name)}
-                        ${isCross ? `<span style="color:#0284c7; font-size:10px;">(Lintas: ${esc(asg.homebase_unit_code || 'Unit Lain')})</span>` : ''}
-                    </div>
+                    ${teacherDisplayHtml}
                     ${kpiSelectHtml}
-                    <div class="pos-replace-hint">Lepas untuk mengganti ${esc(asg.teacher_name)}</div>
+                    <div class="pos-replace-hint">${item.isAutoHalaqah ? 'Sinkron otomatis dari Koordinator Tahfidz' : 'Lepas untuk mengganti ' + esc(asg.teacher_name)}</div>
                 </div>
                 <div class="pos-slot-actions" onclick="event.stopPropagation()">
                     <button type="button" class="pos-icon-btn" title="Terapkan ke kelas paralel lain" onclick="openParallelModal(${Number(asg.employee_id)}, ${Number(asg.subject_id)}, ${classId})">
                         <i class="fa-solid fa-copy"></i>
                     </button>
-                    <button type="button" class="pos-icon-btn danger" title="Lepas guru dari pos ini" onclick="handleUnassign(${Number(asg.id)})">
+                    <button type="button" class="pos-icon-btn danger" title="Lepas guru dari pos ini" onclick="handleUnassign(${Number(asg.id)}, false, ${item.isAutoHalaqah ? 'true' : 'false'})">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </div>
@@ -1820,8 +1848,14 @@ async function assignSingle(employeeId, subjectId, classId, isUndo = false) {
             subject_id: subjectId,
             class_id: classId
         });
+        if (Array.isArray(res.synced_halaqah_teachers) && res.synced_halaqah_teachers.length > 0) {
+            POS_DATA.assignments = POS_DATA.assignments.filter(a => !(Number(a.class_id) === Number(classId) && Number(a.subject_id) === Number(subjectId)));
+            res.synced_halaqah_teachers.forEach(r => upsertAssignmentLocal(r, res.schedule_count));
+        } else {
+            const row = res.assignment;
+            upsertAssignmentLocal(row, res.schedule_count);
+        }
         const row = res.assignment;
-        upsertAssignmentLocal(row, res.schedule_count);
         renderBankTeachers();
         renderClassBoard();
         renderStatsAndTables();
@@ -1829,28 +1863,42 @@ async function assignSingle(employeeId, subjectId, classId, isUndo = false) {
         const slotEl = document.getElementById(`slot-${classId}-${subjectId}`);
         if (slotEl) slotEl.classList.add('just-saved');
 
-        if (!isUndo) {
-            const undoFn = res.replaced && res.previous && res.previous.employee_id
-                ? async () => { await assignSingle(res.previous.employee_id, subjectId, classId, true); showToast('Perubahan guru dikembalikan.'); }
-                : async () => { await handleUnassign(row.id, true); showToast('Penugasan dibatalkan.'); };
-            showToast(`Tersimpan: ${row.teacher_name} → ${row.subject_name} (${row.class_name})`, undoFn);
+        if (!isUndo && row) {
+            if (Array.isArray(res.synced_halaqah_teachers) && res.synced_halaqah_teachers.length > 0) {
+                showToast(`Tersimpan & sinkron otomatis ${res.synced_halaqah_teachers.length} guru Halaqah → ${row.subject_name} (${row.class_name})`, async () => {
+                    await handleUnassign(row.id, true, true);
+                    showToast('Penugasan dibatalkan.');
+                });
+            } else {
+                const undoFn = res.replaced && res.previous && res.previous.employee_id
+                    ? async () => { await assignSingle(res.previous.employee_id, subjectId, classId, true); showToast('Perubahan guru dikembalikan.'); }
+                    : async () => { await handleUnassign(row.id, true, false); showToast('Penugasan dibatalkan.'); };
+                showToast(`Tersimpan: ${row.teacher_name} → ${row.subject_name} (${row.class_name})`, undoFn);
+            }
         }
     } catch (err) {
         showToast(err.message, null, true);
     }
 }
 
-async function handleUnassign(assignmentId, isUndo = false) {
+async function handleUnassign(assignmentId, isUndo = false, unassignAllForSubject = false) {
     try {
-        const res = await postApi('/subjects/api/unassign', { assignment_id: assignmentId });
+        const res = await postApi('/subjects/api/unassign', {
+            assignment_id: assignmentId,
+            unassign_all_for_subject: unassignAllForSubject ? 1 : 0
+        });
         const del = res.deleted;
-        removeAssignmentLocalById(assignmentId);
+        if (res.unassigned_all && del) {
+            POS_DATA.assignments = POS_DATA.assignments.filter(a => !(Number(a.class_id) === Number(del.class_id) && Number(a.subject_id) === Number(del.subject_id)));
+        } else {
+            removeAssignmentLocalById(assignmentId);
+        }
         renderBankTeachers();
         renderClassBoard();
         renderStatsAndTables();
 
         if (!isUndo && del) {
-            showToast(`Dilepas: ${del.teacher_name} dari ${del.subject_name} (${del.class_name})`, async () => {
+            showToast(`Dilepas: ${del.subject_name} (${del.class_name})`, async () => {
                 await assignSingle(del.employee_id, del.subject_id, del.class_id, true);
                 showToast('Penugasan dikembalikan.');
             });

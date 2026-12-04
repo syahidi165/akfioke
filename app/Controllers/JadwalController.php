@@ -320,6 +320,8 @@ class JadwalController extends Controller {
         // Days to display
         $daysList = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat'];
 
+        $halaqahByClass = TahfidzController::getClassHalaqahMap((int)$unitId, (int)$taId);
+
         $this->view('jadwal/index', [
             'pageTitle'               => $isTahfidzOnly ? 'Tabel Jadwal Halaqah Guru Tahfidz' : 'Tabel Jadwal Pelajaran Kelas',
             'unit'                    => $unit,
@@ -344,7 +346,8 @@ class JadwalController extends Controller {
             'isTahfidzOnly'           => $isTahfidzOnly,
             'totalHalaqahCount'       => $totalHalaqahCount,
             'activeTahfidzTeacherCount' => count($tahfidzTeacherIdsActive),
-            'returnRoute'             => $isTahfidzOnly ? 'tahfidz' : 'kelas'
+            'returnRoute'             => $isTahfidzOnly ? 'tahfidz' : 'kelas',
+            'halaqahByClass'          => $halaqahByClass
         ]);
     }
 
