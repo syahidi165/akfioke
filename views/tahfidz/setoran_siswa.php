@@ -19,6 +19,13 @@ $curMonth = (int)date('n');
 
 <style>
 @font-face {
+    font-family: 'KFGQPCUthmanic';
+    src: url('<?= $baseUrl ?>/public/assets/webfonts/kfgqpc_hafs.woff2?v=2') format('woff2');
+    font-weight: normal;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
     font-family: 'MushafUthmani';
     src: url('<?= $baseUrl ?>/public/assets/webfonts/uthmani_mushaf.woff2') format('woff2');
     font-weight: normal;
@@ -29,11 +36,11 @@ $curMonth = (int)date('n');
     display: none;
     position: fixed;
     inset: 0;
-    background: rgba(15, 23, 42, 0.72);
+    background: rgba(15, 23, 42, 0.74);
     z-index: 9999;
     align-items: center;
     justify-content: center;
-    padding: 12px;
+    padding: 10px;
 }
 .mushaf-modal-overlay.active {
     display: flex;
@@ -42,65 +49,118 @@ $curMonth = (int)date('n');
     background: #ffffff;
     border-radius: 14px;
     width: 100%;
-    max-width: 820px;
-    max-height: 94vh;
+    max-width: 760px;
+    max-height: 95vh;
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.38);
+    transition: max-width 0.2s ease;
 }
-.mushaf-paper {
-    max-width: 680px;
+.mushaf-modal-box.is-spread-mode {
+    max-width: 1260px;
+}
+.mushaf-spread {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    direction: rtl;
+    gap: 0;
+    max-width: 1200px;
     margin: 0 auto;
-    background: #fffdf7;
-    border: 2px solid #d4b87a;
-    border-radius: 12px;
-    padding: 14px 12px;
-    box-shadow: inset 0 0 0 4px #faf3e0, 0 4px 14px rgba(0, 0, 0, 0.06);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+    background: #ffffff;
+}
+.mushaf-spread.single-page {
+    grid-template-columns: 1fr;
+    max-width: 660px;
+}
+.mushaf-sheet {
+    background: #ffffff;
+    padding: 12px 14px 10px 14px;
+    position: relative;
+}
+.mushaf-spread:not(.single-page) .mushaf-sheet:first-child {
+    border-left: 1px solid #cbd5e1;
+    box-shadow: inset 12px 0 18px -14px rgba(15, 23, 42, 0.18);
+}
+.mushaf-spread:not(.single-page) .mushaf-sheet:last-child {
+    box-shadow: inset -12px 0 18px -14px rgba(15, 23, 42, 0.18);
+}
+.mushaf-top-meta {
+    direction: rtl;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-family: 'KFGQPCUthmanic', 'MushafUthmani', 'Amiri', serif;
+    font-size: 0.92rem;
+    color: #1e293b;
+    padding: 0 6px 5px 6px;
+}
+.mushaf-ornate-frame {
+    padding: 9px;
+    border-radius: 8px;
+    background-color: #e8f5e9;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%23ffffff'/%3E%3Cpath d='M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5Z' fill='%2343a047' opacity='0.85'/%3E%3Ccircle cx='12' cy='12' r='2.6' fill='%23f48fb1'/%3E%3Ccircle cx='0' cy='0' r='2' fill='%232e7d32'/%3E%3Ccircle cx='24' cy='0' r='2' fill='%232e7d32'/%3E%3Ccircle cx='0' cy='24' r='2' fill='%232e7d32'/%3E%3Ccircle cx='24' cy='24' r='2' fill='%232e7d32'/%3E%3C/svg%3E");
+    border: 1.5px solid #2e7d32;
+}
+.mushaf-inner-page {
+    background: #ffffff;
+    border: 1.5px solid #2e7d32;
+    outline: 1px solid #81c784;
+    outline-offset: -4px;
+    padding: 10px 12px;
+    min-height: 430px;
 }
 .mushaf-surah-banner {
-    background: linear-gradient(90deg, #ead8a8 0%, #fbf5e4 50%, #ead8a8 100%);
-    border: 1.5px solid #b99346;
-    border-radius: 10px;
+    background: linear-gradient(90deg, #43a047 0%, #81c784 16%, #e8f5e9 30%, #f1f8e9 50%, #e8f5e9 70%, #81c784 84%, #43a047 100%);
+    border: 1.5px solid #2e7d32;
+    border-radius: 8px;
     text-align: center;
-    padding: 7px 14px;
-    margin: 10px 0 6px 0;
+    padding: 4px 12px;
+    margin: 7px 0 4px 0;
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.7);
+}
+.mushaf-surah-pill {
+    display: inline-block;
+    background: #fffdf7;
+    border: 1px solid #2e7d32;
+    border-radius: 999px;
+    padding: 1px 16px;
+    font-family: 'KFGQPCUthmanic', 'MushafUthmani', 'Amiri', serif;
+    font-size: 1.05rem;
     font-weight: 700;
-    color: #4f370f;
-    font-size: 0.94rem;
-    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55);
+    color: #1b4332;
 }
 .mushaf-basmalah {
-    font-family: 'MushafUthmani', 'Amiri', 'Traditional Arabic', serif;
+    font-family: 'KFGQPCUthmanic', 'MushafUthmani', 'Amiri', serif;
     text-align: center;
-    font-size: 1.38rem;
-    color: #1e293b;
-    padding: 2px 0 8px 0;
+    font-size: 1.28rem;
+    color: #0f172a;
+    padding: 2px 0 4px 0;
     direction: rtl;
 }
 .mushaf-line {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
     direction: rtl;
-    padding: 5px 8px;
-    border-bottom: 1px dashed rgba(212, 184, 122, 0.45);
-    border-radius: 6px;
+    padding: 2px 4px;
+    border-radius: 5px;
     user-select: none;
     position: relative;
 }
-.mushaf-line:last-child {
-    border-bottom: none;
-}
 .mushaf-seg {
     display: inline;
-    padding: 2px 3px;
-    border-radius: 6px;
+    padding: 1px 2px;
+    border-radius: 5px;
     cursor: pointer;
     transition: background 0.12s ease, box-shadow 0.12s ease;
 }
 .mushaf-seg:hover {
-    background: rgba(13, 148, 136, 0.12);
+    background: rgba(13, 148, 136, 0.13);
 }
 .mushaf-seg.is-history {
     background: rgba(220, 252, 231, 0.92);
@@ -119,52 +179,79 @@ $curMonth = (int)date('n');
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 23px;
-    height: 23px;
-    padding: 0 5px;
-    margin: 0 3px 0 6px;
-    border-radius: 999px;
-    border: 1.5px solid #b48a3c;
-    background: radial-gradient(circle, #fffdf5 55%, #f3e4bc 100%);
-    color: #5c4314;
-    font-family: 'MushafUthmani', 'Amiri', serif;
-    font-size: 0.78rem;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 4px;
+    margin: 0 2px 0 5px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23e8f5e9' stroke='%232e7d32' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='9.5' fill='%23ffffff' stroke='%2381c784' stroke-width='1.2'/%3E%3Ccircle cx='16' cy='3' r='1.6' fill='%23f48fb1'/%3E%3Ccircle cx='16' cy='29' r='1.6' fill='%23f48fb1'/%3E%3Ccircle cx='3' cy='16' r='1.6' fill='%23f48fb1'/%3E%3Ccircle cx='29' cy='16' r='1.6' fill='%23f48fb1'/%3E%3C/svg%3E");
+    background-size: contain;
+    background-repeat: no-repeat;
+    background-position: center;
+    color: #1b4332;
+    font-family: 'KFGQPCUthmanic', 'MushafUthmani', 'Amiri', serif;
+    font-size: 0.72rem;
     font-weight: 700;
     line-height: 1;
     vertical-align: middle;
     white-space: nowrap;
-    box-shadow: 0 1px 2px rgba(92, 67, 20, 0.12);
 }
 .mushaf-line-num {
     direction: ltr;
     flex-shrink: 0;
-    width: 22px;
-    height: 22px;
+    width: 17px;
+    height: 17px;
     border-radius: 50%;
-    background: #f1f5f9;
-    color: #64748b;
-    font-size: 10.5px;
-    font-weight: 700;
+    color: #94a3b8;
+    font-size: 9.5px;
+    font-weight: 600;
+    opacity: 0.6;
     display: inline-flex;
     align-items: center;
     justify-content: center;
 }
 .mushaf-line-text {
     flex: 1;
-    font-family: 'MushafUthmani', 'Amiri', 'Traditional Arabic', serif;
-    font-size: clamp(1.12rem, 3.1vw, 1.48rem);
-    line-height: 2.1;
+    font-family: 'KFGQPCUthmanic', 'MushafUthmani', 'Amiri', serif;
+    font-size: clamp(1.06rem, 2.2vw, 1.38rem);
+    line-height: 2.05;
     color: #0f172a;
     text-align: justify;
     text-align-last: center;
 }
+.mushaf-bottom-page-num {
+    text-align: center;
+    font-family: 'KFGQPCUthmanic', 'MushafUthmani', 'Amiri', serif;
+    font-size: 1rem;
+    font-weight: 700;
+    color: #1e293b;
+    padding-top: 5px;
+}
+@media (max-width: 1023px) {
+    .mushaf-spread {
+        grid-template-columns: 1fr;
+        max-width: 660px;
+    }
+    .mushaf-modal-box.is-spread-mode {
+        max-width: 720px;
+    }
+    .mushaf-spread:not(.single-page) .mushaf-sheet:first-child {
+        border-left: none;
+        box-shadow: none;
+    }
+    #mushafSpreadToggleGroup {
+        display: none !important;
+    }
+}
 @media (max-width: 640px) {
-    .mushaf-paper {
-        padding: 10px 6px;
+    .mushaf-sheet {
+        padding: 8px 6px;
+    }
+    .mushaf-inner-page {
+        padding: 8px 7px;
     }
     .mushaf-line {
-        padding: 5px 6px;
-        gap: 6px;
+        padding: 2px 2px;
+        gap: 4px;
     }
 }
 </style>
@@ -694,37 +781,41 @@ $curMonth = (int)date('n');
 
 <!-- MODAL MUSHAF MADINAH INTERAKTIF -->
 <div id="mushafModal" class="mushaf-modal-overlay">
-    <div class="mushaf-modal-box">
-        <div style="padding: 12px 18px; background: #0f766e; color: #ffffff; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+    <div id="mushafModalBox" class="mushaf-modal-box is-spread-mode">
+        <div style="padding: 11px 18px; background: #1b4332; color: #ffffff; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
             <div>
                 <h3 style="margin: 0; font-size: 1rem; font-weight: 700; display: flex; align-items: center; gap: 8px;">
-                    <i class="fa-solid fa-book-quran"></i> Mushaf Madinah Interaktif (15 Baris)
+                    <i class="fa-solid fa-book-quran"></i> Mushaf Madinah Interaktif (KFGQPC V1 &bull; 15 Baris)
                 </h3>
-                <div id="mushafStudentSubtitle" style="font-size: 0.76rem; color: #ccfbf1; margin-top: 2px;">
-                    Ketuk baris awal lalu ketuk baris akhir untuk menyorot hafalan santri
+                <div id="mushafStudentSubtitle" style="font-size: 0.76rem; color: #d8f3dc; margin-top: 2px;">
+                    Ketuk ayat awal lalu ketuk ayat akhir untuk menyorot hafalan santri
                 </div>
             </div>
             <button type="button" class="btn btn-sm" onclick="closeMushafModal()" style="background: rgba(255,255,255,0.18); color: #ffffff; border: none; font-size: 1.1rem; padding: 4px 10px;">&times;</button>
         </div>
 
         <!-- Toolbar Navigasi & Legenda -->
-        <div style="padding: 10px 16px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;">
+        <div style="padding: 9px 16px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;">
             <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
-                <select id="mushafJuzSelect" class="form-control" style="width: 95px; padding: 5px 8px; font-size: 0.8rem;" onchange="jumpMushafJuz(this.value)">
+                <select id="mushafJuzSelect" class="form-control" style="width: 92px; padding: 5px 8px; font-size: 0.8rem;" onchange="jumpMushafJuz(this.value)">
                     <?php for ($j = 1; $j <= 30; $j++): ?>
                         <option value="<?= $j ?>">Juz <?= $j ?></option>
                     <?php endfor; ?>
                 </select>
-                <select id="mushafSurahSelect" class="form-control" style="width: 175px; padding: 5px 8px; font-size: 0.8rem;" onchange="jumpMushafSurah(this.value)">
+                <select id="mushafSurahSelect" class="form-control" style="width: 170px; padding: 5px 8px; font-size: 0.8rem;" onchange="jumpMushafSurah(this.value)">
                     <?php foreach ($surahs as $surah): ?>
                         <option value="<?= $surah['surah_number'] ?>"><?= $surah['surah_number'] ?>. <?= SecurityHelper::escape($surah['name_id']) ?></option>
                     <?php endforeach; ?>
                 </select>
                 <div style="display: inline-flex; align-items: center; gap: 4px;">
-                    <button type="button" class="btn btn-outline btn-sm" onclick="stepMushafPage(-1)" title="Halaman Sebelumnya (Mushaf Kanan)" style="padding: 5px 9px;"><i class="fa-solid fa-chevron-left"></i></button>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="stepMushafPage(-1)" title="Halaman Sebelumnya" style="padding: 5px 9px;"><i class="fa-solid fa-chevron-left"></i></button>
                     <span style="font-size: 0.78rem; font-weight: 600; color: #475569;">Hal</span>
-                    <input type="number" id="mushafPageInput" min="1" max="604" value="582" class="form-control" style="width: 68px; padding: 4px 6px; font-size: 0.82rem; text-align: center; font-weight: 700;" onchange="goToMushafPage(this.value)">
+                    <input type="number" id="mushafPageInput" min="1" max="604" value="582" class="form-control" style="width: 66px; padding: 4px 6px; font-size: 0.82rem; text-align: center; font-weight: 700;" onchange="goToMushafPage(this.value)">
                     <button type="button" class="btn btn-outline btn-sm" onclick="stepMushafPage(1)" title="Halaman Berikutnya" style="padding: 5px 9px;"><i class="fa-solid fa-chevron-right"></i></button>
+                </div>
+                <div id="mushafSpreadToggleGroup" style="display: inline-flex; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden;">
+                    <button type="button" id="btnMushafMode1" class="btn btn-sm" onclick="setMushafSpreadMode(1)" style="border: none; border-radius: 0; font-size: 0.75rem; padding: 5px 9px; background: #ffffff; color: #475569;">1 Hal</button>
+                    <button type="button" id="btnMushafMode2" class="btn btn-sm" onclick="setMushafSpreadMode(2)" style="border: none; border-radius: 0; font-size: 0.75rem; padding: 5px 9px; background: #1b4332; color: #ffffff; font-weight: 700;">2 Hal</button>
                 </div>
                 <button type="button" id="btnMushafLastProgress" class="btn btn-outline btn-sm" onclick="jumpToStudentLastPage()" style="border-color: #16a34a; color: #15803d; font-size: 0.76rem; padding: 5px 9px; display: none;">
                     <i class="fa-solid fa-bookmark"></i> Setoran Terakhir
@@ -736,19 +827,12 @@ $curMonth = (int)date('n');
             </div>
         </div>
 
-        <!-- Area Kertas Mushaf -->
-        <div id="mushafScrollArea" style="flex: 1; overflow-y: auto; padding: 14px; background: #f1f5f9;">
-            <div class="mushaf-paper">
-                <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; font-weight: 700; color: #785a28; border-bottom: 1px solid #e5d3a3; padding-bottom: 6px; margin-bottom: 8px;">
-                    <span id="mushafHeaderLeft">Juz 30</span>
-                    <span id="mushafHeaderCenter">Mushaf Madinah 15 Baris</span>
-                    <span id="mushafHeaderRight">Halaman 582</span>
-                </div>
-                <div id="mushafLinesContainer" style="min-height: 360px;">
-                    <div style="text-align: center; padding: 48px 16px; color: #64748b;">
-                        <i class="fa-solid fa-spinner fa-spin" style="font-size: 1.5rem; margin-bottom: 8px;"></i>
-                        <div>Memuat halaman mushaf...</div>
-                    </div>
+        <!-- Area Kertas Mushaf (1 Lembar / 2 Lembar Buku Terbuka) -->
+        <div id="mushafScrollArea" style="flex: 1; overflow-y: auto; padding: 14px; background: #e2e8f0;">
+            <div id="mushafSpreadContainer" class="mushaf-spread">
+                <div style="grid-column: 1 / -1; text-align: center; padding: 48px 16px; color: #64748b;">
+                    <i class="fa-solid fa-spinner fa-spin" style="font-size: 1.5rem; margin-bottom: 8px;"></i>
+                    <div>Memuat halaman mushaf...</div>
                 </div>
             </div>
         </div>
@@ -964,18 +1048,53 @@ document.addEventListener('DOMContentLoaded', function() {
 // MUSHAF MADINAH INTERAKTIF (FULL LOKAL 604 HAL x 15 BARIS)
 // =======================================================
 const MUSHAF_BASE = '<?= $baseUrl ?>/public/assets/mushaf';
+const MUSHAF_VER = '2';
+const ARABIC_JUZ_NAMES = {
+    1: 'الجُزْءُ الأَوَّلُ', 2: 'الجُزْءُ الثَّانِي', 3: 'الجُزْءُ الثَّالِثُ', 4: 'الجُزْءُ الرَّابِعُ', 5: 'الجُزْءُ الخَامِسُ',
+    6: 'الجُزْءُ السَّادِسُ', 7: 'الجُزْءُ السَّابِعُ', 8: 'الجُزْءُ الثَّامِنُ', 9: 'الجُزْءُ التَّاسِعُ', 10: 'الجُزْءُ العَاشِرُ',
+    11: 'الجُزْءُ الحَادِي عَشَرَ', 12: 'الجُزْءُ الثَّانِي عَشَرَ', 13: 'الجُزْءُ الثَّالِثَ عَشَرَ', 14: 'الجُزْءُ الرَّابِعَ عَشَرَ', 15: 'الجُزْءُ الخَامِسَ عَشَرَ',
+    16: 'الجُزْءُ السَّادِسَ عَشَرَ', 17: 'الجُزْءُ السَّابِعَ عَشَرَ', 18: 'الجُزْءُ الثَّامِنَ عَشَرَ', 19: 'الجُزْءُ التَّاسِعَ عَشَرَ', 20: 'الجُزْءُ العِشْرُونَ',
+    21: 'الجُزْءُ الحَادِي وَالعِشْرُونَ', 22: 'الجُزْءُ الثَّانِي وَالعِشْرُونَ', 23: 'الجُزْءُ الثَّالِثُ وَالعِشْرُونَ', 24: 'الجُزْءُ الرَّابِعُ وَالعِشْرُونَ', 25: 'الجُزْءُ الخَامِسُ وَالعِشْرُونَ',
+    26: 'الجُزْءُ السَّادِسُ وَالعِشْرُونَ', 27: 'الجُزْءُ السَّابِعُ وَالعِشْرُونَ', 28: 'الجُزْءُ الثَّامِنُ وَالعِشْرُونَ', 29: 'الجُزْءُ التَّاسِعُ وَالعِشْرُونَ', 30: 'الجُزْءُ الثَّلَاثُونَ'
+};
 let MUSHAF_INDEX = null;
 const MUSHAF_JUZ_CACHE = {};
 let mushafTargetPrefix = '';
 let mushafCurrentPage = 582;
-let mushafSelStart = null; // { p, ln }
-let mushafSelEnd = null;   // { p, ln }
+let mushafSpreadMode = (window.innerWidth >= 1024 ? 2 : 1);
+let mushafSelStart = null; // { p, ln, s, a }
+let mushafSelEnd = null;   // { p, ln, s, a }
 let mushafStudentProgress = { student_id: 0, last_page: 582, last_line: null, segments: [] };
 let mushafComputedResult = null;
 
+function getEffectiveSpread() {
+    return (window.innerWidth >= 1024 && mushafSpreadMode === 2) ? 2 : 1;
+}
+
+function setMushafSpreadMode(mode) {
+    mushafSpreadMode = (mode === 2) ? 2 : 1;
+    const modalBox = document.getElementById('mushafModalBox');
+    const b1 = document.getElementById('btnMushafMode1');
+    const b2 = document.getElementById('btnMushafMode2');
+    if (modalBox) {
+        modalBox.classList.toggle('is-spread-mode', mushafSpreadMode === 2);
+    }
+    if (b1 && b2) {
+        b1.style.background = mushafSpreadMode === 1 ? '#1b4332' : '#ffffff';
+        b1.style.color = mushafSpreadMode === 1 ? '#ffffff' : '#475569';
+        b1.style.fontWeight = mushafSpreadMode === 1 ? '700' : '500';
+        b2.style.background = mushafSpreadMode === 2 ? '#1b4332' : '#ffffff';
+        b2.style.color = mushafSpreadMode === 2 ? '#ffffff' : '#475569';
+        b2.style.fontWeight = mushafSpreadMode === 2 ? '700' : '500';
+    }
+    if (document.getElementById('mushafModal')?.classList.contains('active')) {
+        goToMushafPage(mushafCurrentPage);
+    }
+}
+
 async function ensureMushafIndex() {
     if (MUSHAF_INDEX) return MUSHAF_INDEX;
-    const res = await fetch(MUSHAF_BASE + '/index.json');
+    const res = await fetch(MUSHAF_BASE + '/index.json?v=' + MUSHAF_VER);
     if (!res.ok) throw new Error('Gagal memuat index.json Mushaf');
     MUSHAF_INDEX = await res.json();
     return MUSHAF_INDEX;
@@ -985,9 +1104,19 @@ async function loadMushafJuz(juzNum) {
     const j = Math.max(1, Math.min(30, parseInt(juzNum, 10) || 30));
     if (MUSHAF_JUZ_CACHE[j]) return MUSHAF_JUZ_CACHE[j];
     const pad = String(j).padStart(2, '0');
-    const res = await fetch(MUSHAF_BASE + '/juz_' + pad + '.json');
+    const url = MUSHAF_BASE + '/juz_' + pad + '.json?v=' + MUSHAF_VER;
+    let res = await fetch(url);
     if (!res.ok) throw new Error('Gagal memuat data Juz ' + j);
-    const data = await res.json();
+    let data = await res.json();
+
+    // Guard defensif: jika browser sempat menyimpan JSON format lama (tanpa segs), paksa muat ulang
+    const firstKey = data && data.pages ? Object.keys(data.pages)[0] : null;
+    const firstPage = firstKey ? data.pages[firstKey] : null;
+    if (firstPage && firstPage.lines && firstPage.lines[0] && !firstPage.lines[0].segs) {
+        res = await fetch(url + '&r=' + Date.now(), { cache: 'reload' });
+        if (res.ok) data = await res.json();
+    }
+
     MUSHAF_JUZ_CACHE[j] = data;
     return data;
 }
@@ -1090,7 +1219,8 @@ async function jumpMushafSurah(surahNum) {
 }
 
 function stepMushafPage(delta) {
-    goToMushafPage(mushafCurrentPage + delta);
+    const step = delta * getEffectiveSpread();
+    goToMushafPage(mushafCurrentPage + step);
 }
 
 function toArabicDigits(num) {
@@ -1133,41 +1263,56 @@ async function goToMushafPage(pageNum) {
     const pInp = document.getElementById('mushafPageInput');
     if (pInp) pInp.value = p;
 
-    const container = document.getElementById('mushafLinesContainer');
+    const container = document.getElementById('mushafSpreadContainer');
     if (container) {
-        container.innerHTML = '<div style="text-align:center; padding:40px; color:#64748b;"><i class="fa-solid fa-spinner fa-spin"></i> Memuat halaman ' + p + '...</div>';
+        container.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:48px; color:#64748b;"><i class="fa-solid fa-spinner fa-spin"></i> Memuat halaman ' + p + '...</div>';
     }
 
     try {
         const idx = await ensureMushafIndex();
-        const pageObj = await getMushafPageData(p);
-        if (!pageObj) throw new Error('Halaman ' + p + ' tidak ditemukan');
+        const spread = getEffectiveSpread();
 
-        const juzSel = document.getElementById('mushafJuzSelect');
-        if (juzSel) juzSel.value = pageObj.j;
-        document.getElementById('mushafHeaderLeft').textContent = 'Juz ' + pageObj.j;
-        document.getElementById('mushafHeaderRight').textContent = 'Halaman ' + pageObj.p;
+        if (spread === 2) {
+            const oddPage = (p % 2 === 1) ? p : Math.max(1, p - 1);
+            const evenPage = (oddPage + 1 <= 604) ? (oddPage + 1) : null;
+            const pageRight = await getMushafPageData(oddPage);
+            const pageLeft = evenPage ? await getMushafPageData(evenPage) : null;
+            if (!pageRight) throw new Error('Halaman ' + oddPage + ' tidak ditemukan');
 
-        if (pageObj.lines && pageObj.lines.length > 0 && pageObj.lines[0].segs && pageObj.lines[0].segs.length > 0) {
-            const firstSurah = pageObj.lines[0].segs[0].s;
-            const surahSel = document.getElementById('mushafSurahSelect');
-            if (surahSel) surahSel.value = firstSurah;
-            const sMeta = (idx.surahs || []).find(x => Number(x.num) === Number(firstSurah));
-            document.getElementById('mushafHeaderCenter').textContent = sMeta ? ('QS. ' + sMeta.name_id) : 'Mushaf Madinah';
+            const refPage = (p === evenPage && pageLeft) ? pageLeft : pageRight;
+            syncMushafToolbarMeta(refPage);
+            if (container) {
+                container.classList.remove('single-page');
+                container.innerHTML = buildMushafSheetHtml(pageRight, idx) + (pageLeft ? buildMushafSheetHtml(pageLeft, idx) : '');
+            }
+        } else {
+            const pageObj = await getMushafPageData(p);
+            if (!pageObj) throw new Error('Halaman ' + p + ' tidak ditemukan');
+            syncMushafToolbarMeta(pageObj);
+            if (container) {
+                container.classList.add('single-page');
+                container.innerHTML = buildMushafSheetHtml(pageObj, idx);
+            }
         }
-
-        renderMushafPageLines(pageObj, idx);
     } catch (err) {
         if (container) {
-            container.innerHTML = '<div style="text-align:center; padding:32px; color:#dc2626;">' + err.message + '</div>';
+            container.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:32px; color:#dc2626;">' + err.message + '</div>';
         }
     }
 }
 
-function renderMushafPageLines(pageObj, idx) {
-    const container = document.getElementById('mushafLinesContainer');
-    if (!container) return;
+function syncMushafToolbarMeta(pageObj) {
+    if (!pageObj) return;
+    const juzSel = document.getElementById('mushafJuzSelect');
+    if (juzSel) juzSel.value = pageObj.j;
+    if (pageObj.lines && pageObj.lines.length > 0 && pageObj.lines[0].segs && pageObj.lines[0].segs.length > 0) {
+        const firstSurah = pageObj.lines[0].segs[0].s;
+        const surahSel = document.getElementById('mushafSurahSelect');
+        if (surahSel) surahSel.value = firstSurah;
+    }
+}
 
+function buildMushafSheetHtml(pageObj, idx) {
     let normStart = null;
     let normEnd = null;
     if (mushafSelStart && mushafSelEnd) {
@@ -1180,15 +1325,27 @@ function renderMushafPageLines(pageObj, idx) {
         }
     }
 
-    let html = '';
+    const surahNumsOnPage = [];
+    (pageObj.lines || []).forEach(l => {
+        (l.segs || []).forEach(seg => {
+            if (!surahNumsOnPage.includes(seg.s)) surahNumsOnPage.push(seg.s);
+        });
+    });
+    const surahNamesAr = surahNumsOnPage.map(sNum => {
+        const sMeta = (idx.surahs || []).find(x => Number(x.num) === Number(sNum));
+        return sMeta ? ('سُورَةُ ' + sMeta.name_ar) : ('سورة ' + sNum);
+    }).join(' &nbsp;&bull;&nbsp; ');
+    const juzAr = ARABIC_JUZ_NAMES[pageObj.j] || ('الجزء ' + toArabicDigits(pageObj.j));
+
+    let linesHtml = '';
     (pageObj.lines || []).forEach(line => {
         if (line.ns && line.ns.length > 0) {
             line.ns.forEach(sNum => {
                 const sMeta = (idx.surahs || []).find(x => Number(x.num) === Number(sNum));
-                const sName = sMeta ? (sMeta.num + '. ' + sMeta.name_id + ' &bull; ' + sMeta.name_ar + ' (' + sMeta.verses + ' Ayat)') : ('Surah ' + sNum);
-                html += `<div class="mushaf-surah-banner">${sName}</div>`;
+                const sTitle = sMeta ? (`سُورَةُ ${sMeta.name_ar} <span style="font-family:sans-serif; font-size:0.72rem; font-weight:600; color:#475569;">(${sMeta.name_id})</span>`) : ('Surah ' + sNum);
+                linesHtml += `<div class="mushaf-surah-banner"><span class="mushaf-surah-pill">${sTitle}</span></div>`;
                 if (Number(sNum) !== 1 && Number(sNum) !== 9) {
-                    html += `<div class="mushaf-basmalah">&#1576;&#1616;&#1587;&#1618;&#1605;&#1616; &#1575;&#1604;&#1604;&#1617;&#1614;&#1607;&#1616; &#1575;&#1604;&#1585;&#1617;&#1614;&#1581;&#1618;&#1605;&#1614;&#1648;&#1606;&#1616; &#1575;&#1604;&#1585;&#1617;&#1614;&#1581;&#1616;&#1610;&#1605;&#1616;</div>`;
+                    linesHtml += `<div class="mushaf-basmalah">&#1576;&#1616;&#1587;&#1618;&#1605;&#1616; &#1575;&#1604;&#1604;&#1617;&#1614;&#1607;&#1616; &#1575;&#1604;&#1585;&#1617;&#1614;&#1581;&#1618;&#1605;&#1614;&#1648;&#1606;&#1616; &#1575;&#1604;&#1585;&#1617;&#1614;&#1581;&#1616;&#1610;&#1605;&#1616;</div>`;
                 }
             });
         }
@@ -1218,13 +1375,24 @@ function renderMushafPageLines(pageObj, idx) {
             return `<span class="${segCls}" onclick="onTapMushafAyah(${pageObj.p}, ${line.ln}, ${seg.s}, ${seg.a})" title="${titleTip}">${seg.t}${badgeHtml}</span>`;
         }).join(' ');
 
-        html += `<div class="mushaf-line">
+        linesHtml += `<div class="mushaf-line">
             <span class="mushaf-line-num">${line.ln}</span>
             <div class="mushaf-line-text">${segsHtml}</div>
         </div>`;
     });
 
-    container.innerHTML = html;
+    return `<div class="mushaf-sheet">
+        <div class="mushaf-top-meta">
+            <span style="font-weight:700;">${juzAr}</span>
+            <span style="font-size:0.84rem; color:#475569;">${surahNamesAr}</span>
+        </div>
+        <div class="mushaf-ornate-frame">
+            <div class="mushaf-inner-page">
+                ${linesHtml}
+            </div>
+        </div>
+        <div class="mushaf-bottom-page-num">${toArabicDigits(pageObj.p)} <span style="font-family:sans-serif; font-size:0.7rem; color:#94a3b8; font-weight:500;">(${pageObj.p})</span></div>
+    </div>`;
 }
 
 async function onTapMushafAyah(p, ln, s, a) {
@@ -1235,9 +1403,7 @@ async function onTapMushafAyah(p, ln, s, a) {
         mushafSelEnd = { p, ln, s, a };
     }
 
-    const pageObj = await getMushafPageData(mushafCurrentPage);
-    const idx = await ensureMushafIndex();
-    if (pageObj) renderMushafPageLines(pageObj, idx);
+    await goToMushafPage(mushafCurrentPage);
     await recomputeMushafSelection();
 }
 
@@ -1350,9 +1516,7 @@ async function resetMushafSelection() {
     mushafSelStart = null;
     mushafSelEnd = null;
     mushafComputedResult = null;
-    const pageObj = await getMushafPageData(mushafCurrentPage);
-    const idx = await ensureMushafIndex();
-    if (pageObj) renderMushafPageLines(pageObj, idx);
+    await goToMushafPage(mushafCurrentPage);
     updateMushafFooterStatus();
 }
 
