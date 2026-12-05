@@ -179,19 +179,19 @@ $curMonth = (int)date('n');
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 24px;
-    height: 24px;
+    min-width: 22px;
+    height: 22px;
     padding: 0 4px;
-    margin: 0 2px 0 5px;
+    margin: 0 2px 0 4px;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23e8f5e9' stroke='%232e7d32' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='9.5' fill='%23ffffff' stroke='%2381c784' stroke-width='1.2'/%3E%3Ccircle cx='16' cy='3' r='1.6' fill='%23f48fb1'/%3E%3Ccircle cx='16' cy='29' r='1.6' fill='%23f48fb1'/%3E%3Ccircle cx='3' cy='16' r='1.6' fill='%23f48fb1'/%3E%3Ccircle cx='29' cy='16' r='1.6' fill='%23f48fb1'/%3E%3C/svg%3E");
     background-size: contain;
     background-repeat: no-repeat;
     background-position: center;
     color: #1b4332;
-    font-family: 'KFGQPCUthmanic', 'MushafUthmani', 'Amiri', serif;
-    font-size: 0.72rem;
+    font-family: 'Segoe UI', Tahoma, 'Traditional Arabic', sans-serif;
+    font-size: 0.74rem;
     font-weight: 700;
-    line-height: 1;
+    line-height: 22px;
     vertical-align: middle;
     white-space: nowrap;
 }
@@ -211,12 +211,19 @@ $curMonth = (int)date('n');
 }
 .mushaf-line-text {
     flex: 1;
+    min-width: 0;
+    display: block;
+    width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
     font-family: 'KFGQPCUthmanic', 'MushafUthmani', 'Amiri', serif;
-    font-size: clamp(1.06rem, 2.2vw, 1.38rem);
-    line-height: 2.05;
+    font-size: 1.24rem;
+    line-height: 2.0;
     color: #0f172a;
-    text-align: justify;
-    text-align-last: center;
+    text-align: center;
+}
+.mushaf-spread.single-page .mushaf-line-text {
+    font-size: 1.36rem;
 }
 .mushaf-bottom-page-num {
     text-align: center;
@@ -1294,12 +1301,41 @@ async function goToMushafPage(pageNum) {
                 container.innerHTML = buildMushafSheetHtml(pageObj, idx);
             }
         }
+        requestAnimationFrame(() => fitMushafLines());
+        if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(() => fitMushafLines());
+        }
     } catch (err) {
         if (container) {
             container.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:32px; color:#dc2626;">' + err.message + '</div>';
         }
     }
 }
+
+function fitMushafLines() {
+    const els = document.querySelectorAll('#mushafSpreadContainer .mushaf-line-text');
+    els.forEach(el => {
+        el.style.fontSize = '';
+        const avail = el.clientWidth;
+        if (!avail || avail <= 0) return;
+        const curPx = parseFloat(window.getComputedStyle(el).fontSize) || 20;
+        if (el.scrollWidth > avail) {
+            const ratio = (avail - 4) / el.scrollWidth;
+            const newPx = Math.max(10.5, curPx * ratio);
+            el.style.fontSize = newPx.toFixed(2) + 'px';
+            if (el.scrollWidth > avail) {
+                const ratio2 = (avail - 2) / el.scrollWidth;
+                el.style.fontSize = Math.max(9.5, newPx * ratio2).toFixed(2) + 'px';
+            }
+        }
+    });
+}
+
+window.addEventListener('resize', () => {
+    if (document.getElementById('mushafModal')?.classList.contains('active')) {
+        fitMushafLines();
+    }
+});
 
 function syncMushafToolbarMeta(pageObj) {
     if (!pageObj) return;
