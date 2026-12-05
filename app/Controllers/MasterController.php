@@ -4261,7 +4261,7 @@ class MasterController extends Controller {
                      LEFT JOIN deputi_kpi_standards dks
                        ON dks.unit_id = sub.unit_id
                       AND dks.academic_year_id = ts.academic_year_id
-                      AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category, '')))
+                      AND UPPER(TRIM(dks.kpi_category)) COLLATE utf8mb4_unicode_ci = UPPER(TRIM(COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category, ''))) COLLATE utf8mb4_unicode_ci
                      WHERE ts.class_id = ? AND ts.academic_year_id = ?
                      ORDER BY sub.type ASC, sub.name ASC",
                     [$studentClassId, $selectedTaId]
@@ -4273,7 +4273,7 @@ class MasterController extends Controller {
                      FROM subjects sub
                      LEFT JOIN deputi_kpi_standards dks
                        ON dks.unit_id = sub.unit_id AND dks.academic_year_id = ?
-                      AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(sub.deputi_kpi_category, '')))
+                      AND UPPER(TRIM(dks.kpi_category)) COLLATE utf8mb4_unicode_ci = UPPER(TRIM(COALESCE(sub.deputi_kpi_category, ''))) COLLATE utf8mb4_unicode_ci
                      WHERE sub.unit_id = ?
                      ORDER BY sub.type ASC, sub.name ASC",
                     [$selectedTaId, $studentUnitId]
@@ -4320,7 +4320,7 @@ class MasterController extends Controller {
                      FROM subjects sub
                      LEFT JOIN deputi_kpi_standards dks
                        ON dks.unit_id = sub.unit_id AND dks.academic_year_id = ?
-                      AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(sub.deputi_kpi_category, '')))
+                      AND UPPER(TRIM(dks.kpi_category)) COLLATE utf8mb4_unicode_ci = UPPER(TRIM(COALESCE(sub.deputi_kpi_category, ''))) COLLATE utf8mb4_unicode_ci
                      WHERE sub.unit_id = ?
                      ORDER BY sub.type ASC, sub.name ASC",
                     [$selectedTaId, $studentUnitId]

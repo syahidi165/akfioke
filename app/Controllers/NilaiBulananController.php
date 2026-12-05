@@ -746,16 +746,30 @@ class NilaiBulananController extends Controller {
 
         MasterController::ensureTeacherSubjectKpiColumn();
         $grades = Database::fetchAll(
-            "SELECT g.*, COALESCE(dks.kkm_score, g.kkm) as kkm, sub.name as subject_name, sub.code as subject_code, sub.type as subject_type 
-             FROM student_grades g 
-             JOIN subjects sub ON g.subject_id = sub.id 
-             LEFT JOIN teacher_subjects ts
-               ON ts.subject_id = g.subject_id AND ts.class_id = g.class_id AND ts.academic_year_id = g.academic_year_id
-             LEFT JOIN deputi_kpi_standards dks
-               ON dks.unit_id = sub.unit_id
-              AND dks.academic_year_id = g.academic_year_id
-              AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category, '')))
-             WHERE g.student_id = ? AND g.academic_year_id = ? AND g.month_num = ? 
+            "SELECT g.*,
+                    COALESCE(
+                        (SELECT dks.kkm_score
+                         FROM deputi_kpi_standards dks
+                         WHERE dks.unit_id = sub.unit_id
+                           AND dks.academic_year_id = g.academic_year_id
+                           AND UPPER(TRIM(dks.kpi_category)) COLLATE utf8mb4_unicode_ci = UPPER(TRIM(COALESCE(
+                               (SELECT ts.deputi_kpi_category
+                                FROM teacher_subjects ts
+                                WHERE ts.subject_id = g.subject_id
+                                  AND ts.class_id = g.class_id
+                                  AND ts.academic_year_id = g.academic_year_id
+                                  AND NULLIF(ts.deputi_kpi_category, '') IS NOT NULL
+                                LIMIT 1),
+                               sub.deputi_kpi_category,
+                               ''
+                           ))) COLLATE utf8mb4_unicode_ci
+                         LIMIT 1),
+                        g.kkm
+                    ) as kkm,
+                    sub.name as subject_name, sub.code as subject_code, sub.type as subject_type
+             FROM student_grades g
+             JOIN subjects sub ON g.subject_id = sub.id
+             WHERE g.student_id = ? AND g.academic_year_id = ? AND g.month_num = ?
              ORDER BY sub.type ASC, sub.name ASC",
             [$studentId, $taId, $monthNum]
         );
@@ -928,16 +942,30 @@ class NilaiBulananController extends Controller {
 
         MasterController::ensureTeacherSubjectKpiColumn();
         $grades = Database::fetchAll(
-            "SELECT g.*, COALESCE(dks.kkm_score, g.kkm) as kkm, sub.name as subject_name, sub.code as subject_code, sub.type as subject_type 
-             FROM student_grades g 
-             JOIN subjects sub ON g.subject_id = sub.id 
-             LEFT JOIN teacher_subjects ts
-               ON ts.subject_id = g.subject_id AND ts.class_id = g.class_id AND ts.academic_year_id = g.academic_year_id
-             LEFT JOIN deputi_kpi_standards dks
-               ON dks.unit_id = sub.unit_id
-              AND dks.academic_year_id = g.academic_year_id
-              AND UPPER(TRIM(dks.kpi_category)) = UPPER(TRIM(COALESCE(NULLIF(ts.deputi_kpi_category, ''), sub.deputi_kpi_category, '')))
-             WHERE g.student_id = ? AND g.academic_year_id = ? AND g.month_num = ? 
+            "SELECT g.*,
+                    COALESCE(
+                        (SELECT dks.kkm_score
+                         FROM deputi_kpi_standards dks
+                         WHERE dks.unit_id = sub.unit_id
+                           AND dks.academic_year_id = g.academic_year_id
+                           AND UPPER(TRIM(dks.kpi_category)) COLLATE utf8mb4_unicode_ci = UPPER(TRIM(COALESCE(
+                               (SELECT ts.deputi_kpi_category
+                                FROM teacher_subjects ts
+                                WHERE ts.subject_id = g.subject_id
+                                  AND ts.class_id = g.class_id
+                                  AND ts.academic_year_id = g.academic_year_id
+                                  AND NULLIF(ts.deputi_kpi_category, '') IS NOT NULL
+                                LIMIT 1),
+                               sub.deputi_kpi_category,
+                               ''
+                           ))) COLLATE utf8mb4_unicode_ci
+                         LIMIT 1),
+                        g.kkm
+                    ) as kkm,
+                    sub.name as subject_name, sub.code as subject_code, sub.type as subject_type
+             FROM student_grades g
+             JOIN subjects sub ON g.subject_id = sub.id
+             WHERE g.student_id = ? AND g.academic_year_id = ? AND g.month_num = ?
              ORDER BY sub.type ASC, sub.name ASC",
             [$studentId, $taId, $monthNum]
         );
