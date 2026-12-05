@@ -20,7 +20,7 @@ $curMonth = (int)date('n');
 <style>
 @font-face {
     font-family: 'MushafUthmani';
-    src: url('<?= $baseUrl ?>/assets/webfonts/uthmani_mushaf.woff2') format('woff2');
+    src: url('<?= $baseUrl ?>/public/assets/webfonts/uthmani_mushaf.woff2') format('woff2');
     font-weight: normal;
     font-style: normal;
     font-display: swap;
@@ -945,7 +945,7 @@ document.addEventListener('DOMContentLoaded', function() {
 // =======================================================
 // MUSHAF MADINAH INTERAKTIF (FULL LOKAL 604 HAL x 15 BARIS)
 // =======================================================
-const MUSHAF_BASE = '<?= $baseUrl ?>/assets/mushaf';
+const MUSHAF_BASE = '<?= $baseUrl ?>/public/assets/mushaf';
 let MUSHAF_INDEX = null;
 const MUSHAF_JUZ_CACHE = {};
 let mushafTargetPrefix = '';
