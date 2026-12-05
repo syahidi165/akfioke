@@ -360,19 +360,13 @@ class MasterController extends Controller {
         $previousTa = Database::fetch("SELECT * FROM academic_years WHERE is_active = 1");
         $targetTa = Database::fetch("SELECT * FROM academic_years WHERE id = ?", [$targetTaId]);
 
-        // Checklist Kesiapan & Nonaktifkan TA lama, aktifkan TA baru
+        // Nonaktifkan TA lama, aktifkan TA baru (seluruh data rombel, halaqah, PO, & nilai tetap utuh per TA)
         Database::execute("UPDATE academic_years SET is_active = 0");
         Database::execute("UPDATE academic_years SET is_active = 1 WHERE id = ?", [$targetTaId]);
-
-        // Ketika tahun ajaran baru terbentuk/diaktifkan, seluruh siswa dikeluarkan dari kelas dan halaqah
-        // agar operator sekolah dapat melakukan penempatan siswa baru (fresh)
-        Database::execute("DELETE FROM class_students WHERE academic_year_id = ?", [$targetTaId]);
-        Database::execute("DELETE thm FROM tahfidz_halaqah_members thm 
-                           JOIN tahfidz_halaqah th ON thm.halaqah_id = th.id 
-                           WHERE th.academic_year_id = ?", [$targetTaId]);
+        Auth::setAcademicYear($targetTaId);
 
         AuditLog::log('SWITCH_ACTIVE_YEAR', 'academic_years', $targetTaId);
-        $this->setFlash('success', 'Tahun ajaran aktif berhasil diganti! Seluruh unit telah menyetujui. Seluruh siswa telah disiapkan fresh (dikeluarkan dari kelas & halaqah pada tahun ajaran baru).');
+        $this->setFlash('success', 'Tahun ajaran aktif berhasil diganti! Seluruh data rombel, halaqah, PO, nilai, dan arsip pada masing-masing Tahun Ajaran tetap tersimpan utuh dan aman.');
         $this->redirect(Auth::baseUrl() . '/master/academic-years');
     }
 

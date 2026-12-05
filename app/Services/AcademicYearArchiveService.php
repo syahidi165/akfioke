@@ -548,6 +548,145 @@ class AcademicYearArchiveService {
     }
 
     /**
+     * Kumpulkan seluruh berkas Hot Storage (8 kategori per TA) untuk antrean AJAX Progress Bar.
+     */
+    protected static function collectTaHotFiles(int $taId, array $ta): array {
+        $items = [];
+        $totalBytes = 0;
+        $seen = [];
+
+        $addCandidate = function (string $table, int $recordId, ?string $rawPath) use (&$items, &$totalBytes, &$seen) {
+            $path = ltrim(str_replace('\\', '/', trim((string)$rawPath)), '/');
+            if ($path === '') return;
+            $coldRel = preg_replace('#^uploads/#', '', $path);
+            if (isset($seen[$coldRel])) return;
+            $seen[$coldRel] = true;
+
+            $loc = StorageManager::locate($coldRel);
+            if ($loc['exists'] && $loc['tier'] === 'hot') {
+                $sz = (int)$loc['size'];
+                $items[] = [
+                    'id'          => $recordId,
+                    'table'       => $table,
+                    'path'        => $coldRel,
+                    'raw_path'    => $path,
+                    'source_kind' => 'hot',
+                    'name'        => basename($coldRel),
+                    'size'        => $sz,
+                    'size_fmt'    => self::formatBytes($sz),
+                ];
+                $totalBytes += $sz;
+                return;
+            }
+
+            if (strpos($path, 'uploads/') === 0) {
+                $publicAbs = dirname(__DIR__, 2) . '/public/' . $path;
+                if (is_file($publicAbs)) {
+                    $sz = (int)@filesize($publicAbs);
+                    $items[] = [
+                        'id'          => $recordId,
+                        'table'       => $table,
+                        'path'        => $coldRel,
+                        'raw_path'    => $path,
+                        'source_kind' => 'public_uploads',
+                        'name'        => basename($coldRel),
+                        'size'        => $sz,
+                        'size_fmt'    => self::formatBytes($sz),
+                    ];
+                    $totalBytes += $sz;
+                }
+            }
+        };
+
+        // 1. administrasi_uploads
+        try {
+            $rows = Database::fetchAll("SELECT id, file_path FROM administrasi_uploads WHERE academic_year_id = ? AND file_path != '' AND file_path IS NOT NULL", [$taId]);
+            foreach ($rows as $r) $addCandidate('administrasi_uploads', (int)$r['id'], $r['file_path']);
+        } catch (\Throwable $e) {}
+
+        // 2. karya_ilmiah_guru
+        try {
+            $rows = Database::fetchAll("SELECT id, doc_file FROM karya_ilmiah_guru WHERE academic_year_id = ? AND doc_file != '' AND doc_file IS NOT NULL", [$taId]);
+            foreach ($rows as $r) $addCandidate('karya_ilmiah_guru', (int)$r['id'], $r['doc_file']);
+        } catch (\Throwable $e) {}
+
+        // 3. deputi_meeting_moms
+        try {
+            $rows = Database::fetchAll(
+                "SELECT m.id, m.file_path FROM deputi_meeting_moms m JOIN deputi_calendar_events e ON m.event_id = e.id WHERE e.academic_year_id = ? AND m.file_path != '' AND m.file_path IS NOT NULL",
+                [$taId]
+            );
+            foreach ($rows as $r) $addCandidate('deputi_meeting_moms', (int)$r['id'], $r['file_path']);
+        } catch (\Throwable $e) {}
+
+        // 4. prestasi_siswa
+        try {
+            $rows = Database::fetchAll("SELECT id, certificate_path FROM prestasi_siswa WHERE academic_year_id = ? AND certificate_path != '' AND certificate_path IS NOT NULL", [$taId]);
+            foreach ($rows as $r) $addCandidate('prestasi_siswa', (int)$r['id'], $r['certificate_path']);
+        } catch (\Throwable $e) {}
+
+        // 5. guru_berprestasi
+        try {
+            $rows = Database::fetchAll("SELECT id, proof_document FROM guru_berprestasi WHERE academic_year_id = ? AND proof_document != '' AND proof_document IS NOT NULL", [$taId]);
+            foreach ($rows as $r) $addCandidate('guru_berprestasi', (int)$r['id'], $r['proof_document']);
+        } catch (\Throwable $e) {}
+
+        // 6. purchase_orders & purchase_order_items (kecuali galeri PO reusable)
+        try {
+            $rows = Database::fetchAll(
+                "SELECT id, delivery_letter_file, work_documentation_file FROM purchase_orders WHERE academic_year_id = ? AND ((delivery_letter_file != '' AND delivery_letter_file IS NOT NULL) OR (work_documentation_file != '' AND work_documentation_file IS NOT NULL))",
+                [$taId]
+            );
+            foreach ($rows as $r) {
+                if (!empty($r['delivery_letter_file'])) $addCandidate('purchase_orders', (int)$r['id'], $r['delivery_letter_file']);
+                if (!empty($r['work_documentation_file'])) $addCandidate('purchase_orders', (int)$r['id'], $r['work_documentation_file']);
+            }
+            $gallerySet = [];
+            try {
+                $galRows = Database::fetchAll("SELECT file_path FROM po_photo_gallery WHERE file_path != '' AND file_path IS NOT NULL");
+                foreach ($galRows as $gr) {
+                    $gallerySet[ltrim(str_replace('\\', '/', trim((string)$gr['file_path'])), '/')] = true;
+                }
+            } catch (\Throwable $eGal) {}
+
+            $pipRows = Database::fetchAll(
+                "SELECT poi.id, poi.photo FROM purchase_order_items poi JOIN purchase_orders po ON poi.po_id = po.id WHERE po.academic_year_id = ? AND poi.photo != '' AND poi.photo IS NOT NULL",
+                [$taId]
+            );
+            foreach ($pipRows as $pip) {
+                $normP = ltrim(str_replace('\\', '/', trim((string)$pip['photo'])), '/');
+                if (isset($gallerySet[$normP])) continue;
+                $addCandidate('purchase_order_items', (int)$pip['id'], $pip['photo']);
+            }
+        } catch (\Throwable $e) {}
+
+        // 7. scrap_report_items
+        try {
+            if (!empty($ta['start_date']) && !empty($ta['end_date'])) {
+                $rows = Database::fetchAll(
+                    "SELECT sri.id, sri.photo FROM scrap_report_items sri JOIN scrap_reports sr ON sri.scrap_report_id = sr.id WHERE sr.report_date BETWEEN ? AND ? AND sri.photo != '' AND sri.photo IS NOT NULL",
+                    [$ta['start_date'], $ta['end_date']]
+                );
+                foreach ($rows as $r) $addCandidate('scrap_report_items', (int)$r['id'], $r['photo']);
+            }
+        } catch (\Throwable $e) {}
+
+        // 8. bills (signed_fr8001c_path & signed_fr8001d_path)
+        try {
+            $rows = Database::fetchAll(
+                "SELECT id, signed_fr8001c_path, signed_fr8001d_path FROM bills WHERE academic_year_id = ? AND ((signed_fr8001c_path != '' AND signed_fr8001c_path IS NOT NULL) OR (signed_fr8001d_path != '' AND signed_fr8001d_path IS NOT NULL))",
+                [$taId]
+            );
+            foreach ($rows as $r) {
+                if (!empty($r['signed_fr8001c_path'])) $addCandidate('bills', (int)$r['id'], $r['signed_fr8001c_path']);
+                if (!empty($r['signed_fr8001d_path'])) $addCandidate('bills', (int)$r['id'], $r['signed_fr8001d_path']);
+            }
+        } catch (\Throwable $e) {}
+
+        return ['items' => $items, 'total_bytes' => $totalBytes];
+    }
+
+    /**
      * Siapkan daftar berkas untuk proses perpindahan (Chunked AJAX Transfer dengan Progress Bar)
      *
      * @param int $taId ID Tahun Ajaran
@@ -580,49 +719,9 @@ class AcademicYearArchiveService {
         $totalBytes = 0;
 
         if ($direction === 'to_cold') {
-            // Berkas dari administrasi_uploads
-            $adminUploads = Database::fetchAll(
-                "SELECT id, file_path, file_size FROM administrasi_uploads WHERE academic_year_id = ? AND file_path != '' AND file_path IS NOT NULL",
-                [$taId]
-            );
-            foreach ($adminUploads as $doc) {
-                $path = $doc['file_path'];
-                $loc = StorageManager::locate($path);
-                if ($loc['exists'] && $loc['tier'] === 'hot') {
-                    $items[] = [
-                        'id'         => (int)$doc['id'],
-                        'table'      => 'administrasi_uploads',
-                        'path'       => $path,
-                        'name'       => basename($path),
-                        'size'       => (int)$loc['size'],
-                        'size_fmt'   => self::formatBytes($loc['size']),
-                    ];
-                    $totalBytes += (int)$loc['size'];
-                }
-            }
-
-            // Berkas dari karya_ilmiah_guru
-            try {
-                $karyaDocs = Database::fetchAll(
-                    "SELECT id, doc_file FROM karya_ilmiah_guru WHERE academic_year_id = ? AND doc_file != '' AND doc_file IS NOT NULL",
-                    [$taId]
-                );
-                foreach ($karyaDocs as $karya) {
-                    $path = $karya['doc_file'];
-                    $loc = StorageManager::locate($path);
-                    if ($loc['exists'] && $loc['tier'] === 'hot') {
-                        $items[] = [
-                            'id'         => (int)$karya['id'],
-                            'table'      => 'karya_ilmiah_guru',
-                            'path'       => $path,
-                            'name'       => basename($path),
-                            'size'       => (int)$loc['size'],
-                            'size_fmt'   => self::formatBytes($loc['size']),
-                        ];
-                        $totalBytes += (int)$loc['size'];
-                    }
-                }
-            } catch (\Throwable $e) {}
+            $collected = self::collectTaHotFiles($taId, $ta);
+            $items = $collected['items'];
+            $totalBytes = $collected['total_bytes'];
         } else {
             // to_hot (rehydrate)
             $records = Database::fetchAll("SELECT * FROM archived_files WHERE academic_year_id = ?", [$taId]);
@@ -663,12 +762,46 @@ class AcademicYearArchiveService {
         $path = $item['path'] ?? '';
         $table = $item['table'] ?? '';
         $recordId = (int)($item['id'] ?? 0);
+        $sourceKind = $item['source_kind'] ?? 'hot';
+        $rawPath = ltrim(str_replace('\\', '/', trim((string)($item['raw_path'] ?? $path))), '/');
 
         if (empty($path)) {
             return ['success' => false, 'message' => 'Path berkas kosong.', 'source_safe' => true];
         }
 
         if ($direction === 'to_cold') {
+            if ($sourceKind === 'public_uploads' && strpos($rawPath, 'uploads/') === 0) {
+                $publicAbs = dirname(__DIR__, 2) . '/public/' . $rawPath;
+                if (!is_file($publicAbs)) {
+                    $locChk = StorageManager::locate($path);
+                    if ($locChk['exists'] && $locChk['tier'] === 'cold') {
+                        return ['success' => true, 'already_done' => true, 'message' => "Berkas {$path} sudah berada di Cold NAS.", 'size' => 0];
+                    }
+                    return ['success' => false, 'message' => "Berkas sumber publik tidak ditemukan: {$rawPath}", 'source_safe' => true];
+                }
+                $sourceSize = (int)@filesize($publicAbs);
+                $bytes = @file_get_contents($publicAbs);
+                if ($bytes !== false && StorageManager::cold()->put($path, $bytes)) {
+                    @unlink($publicAbs);
+                    Database::execute(
+                        "INSERT INTO archived_files (academic_year_id, table_name, record_id, original_path, cold_path, file_size) 
+                         VALUES (?, ?, ?, ?, ?, ?)",
+                        [$taId, $table, $recordId, $path, $path, $sourceSize]
+                    );
+                    return [
+                        'success' => true,
+                        'message' => "Tersalin & Terverifikasi: " . basename($path),
+                        'size'    => $sourceSize,
+                        'path'    => $path
+                    ];
+                }
+                return [
+                    'success'     => false,
+                    'message'     => "Gagal menyalin " . basename($path) . ". Berkas asli tetap aman tersimpan.",
+                    'source_safe' => true
+                ];
+            }
+
             $loc = StorageManager::locate($path);
             if (!$loc['exists'] || $loc['tier'] !== 'hot') {
                 return ['success' => true, 'already_done' => true, 'message' => "Berkas {$path} sudah berada di Cold NAS.", 'size' => 0];
