@@ -385,7 +385,7 @@ $taName = $currentTa['name'] ?? '2026/2027';
                 $detail = $details[$iId] ?? null;
 
                 $weight = $detail ? (float)$detail['weight'] : (float)$ind['default_weight'];
-                $scale = $detail ? (int)$detail['scale_1_to_5'] : 4;
+                $scale = $detail ? (int)$detail['scale_1_to_5'] : 0;
                 $achPct = $detail ? (float)$detail['achievement_pct'] : (($scale / 5.0) * 100.0);
                 $weighted = $detail ? (float)$detail['weighted_score'] : ($weight * ($achPct / 100.0));
 

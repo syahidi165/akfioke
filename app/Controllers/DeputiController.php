@@ -1927,8 +1927,8 @@ class DeputiController extends Controller {
             $w = isset($weights[$iId]) ? (float)$weights[$iId] : (float)$ind['default_weight'];
             if ($w > 1.0) $w = $w / 100.0;
 
-            $scale = isset($scales[$iId]) ? (int)$scales[$iId] : 4;
-            if ($scale < 1) $scale = 1;
+            $scale = isset($scales[$iId]) ? (int)$scales[$iId] : 0;
+            if ($scale < 0) $scale = 0;
             if ($scale > 5) $scale = 5;
 
             // Capaian % = Skala / 5 * 100
@@ -1950,8 +1950,10 @@ class DeputiController extends Controller {
         }
 
         // Tentukan Predikat
-        $predicate = 'Baik (B)';
-        if ($finalScore >= 90.0) {
+        $predicate = 'Belum Dinilai';
+        if ($finalScore <= 0.0) {
+            $predicate = 'Belum Dinilai';
+        } elseif ($finalScore >= 90.0) {
             $predicate = 'Sangat Baik (A)';
         } elseif ($finalScore >= 80.0) {
             $predicate = 'Baik (B)';
@@ -2009,15 +2011,35 @@ class DeputiController extends Controller {
 
         $metrics = [];
 
-        // 1. Kajian Pekanan (Indikator 1.2) - target 100% terlaksana
+        // 1. Kajian Pekanan (Indikator 1.2)
         $kajianCount = Database::fetch(
             "SELECT COUNT(*) as cnt FROM deputi_calendar_events 
              WHERE category = 'Kajian Pekanan' AND academic_year_id = ? AND (deputi_user_id = ? OR deputi_user_id = 0)",
             [$taId, $deputiUserId]
         );
         $kCnt = (int)($kajianCount['cnt'] ?? 0);
-        $kajianScale = $kCnt >= 10 ? 5 : ($kCnt >= 6 ? 4 : ($kCnt >= 3 ? 3 : 2));
-        $metrics['1.2'] = ['scale' => $kajianScale, 'ach_pct' => ($kajianScale / 5) * 100, 'info' => "Tercatat {$kCnt} sesi kajian pekanan di kalender"];
+        if ($kCnt > 0) {
+            $kajianScale = $kCnt >= 10 ? 5 : ($kCnt >= 6 ? 4 : ($kCnt >= 3 ? 3 : 2));
+            $metrics['1.2'] = [
+                'has_data' => true,
+                'scale'    => $kajianScale,
+                'ach_pct'  => round(min(100.0, ($kCnt / 10.0) * 100.0), 1),
+                'label'    => 'Kajian Pekanan',
+                'group'    => 'budaya_rapat',
+                'source'   => 'Kalender Kerja Deputi (Kategori: Kajian Pekanan)',
+                'info'     => "Tercatat {$kCnt} sesi kajian pekanan di kalender"
+            ];
+        } else {
+            $metrics['1.2'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Kajian Pekanan',
+                'group'    => 'budaya_rapat',
+                'source'   => 'Kalender Kerja Deputi (Kategori: Kajian Pekanan)',
+                'info'     => 'Belum ada agenda kajian pekanan di kalender'
+            ];
+        }
 
         // 2. Sosialisasi Visi Misi (Indikator 2.1)
         $sosCount = Database::fetch(
@@ -2026,8 +2048,15 @@ class DeputiController extends Controller {
             [$taId, $deputiUserId]
         );
         $sCnt = (int)($sosCount['cnt'] ?? 0);
-        $sosScale = $sCnt >= 1 ? 5 : 3;
-        $metrics['2.1'] = ['scale' => $sosScale, 'ach_pct' => ($sosScale / 5) * 100, 'info' => $sCnt >= 1 ? "Terlaksana di kalender awal tahun" : "Belum diagendakan"];
+        $metrics['2.1'] = [
+            'has_data' => $sCnt > 0,
+            'scale'    => $sCnt > 0 ? 5 : 0,
+            'ach_pct'  => $sCnt > 0 ? 100.0 : 0.0,
+            'label'    => 'Sosialisasi Visi & Misi',
+            'group'    => 'budaya_rapat',
+            'source'   => 'Kalender Kerja Deputi (Kategori: Sosialisasi Visi Misi)',
+            'info'     => $sCnt > 0 ? "Terlaksana {$sCnt}x di kalender awal tahun" : 'Belum diagendakan di kalender kerja'
+        ];
 
         // 3. Rapat Mingguan WM (Indikator 2.2)
         $wmEvents = Database::fetchAll(
@@ -2037,13 +2066,37 @@ class DeputiController extends Controller {
             [$taId, $deputiUserId]
         );
         $wmCount = count($wmEvents);
-        $wmRealSum = 0;
-        foreach ($wmEvents as $w) {
-            $wmRealSum += (float)($w['realization_pct'] ?? 80);
+        if ($wmCount > 0) {
+            $wmRealSum = 0.0;
+            $wmRealCnt = 0;
+            foreach ($wmEvents as $w) {
+                if ($w['realization_pct'] !== null) {
+                    $wmRealSum += (float)$w['realization_pct'];
+                    $wmRealCnt++;
+                }
+            }
+            $wmAvgReal = $wmRealCnt > 0 ? ($wmRealSum / $wmRealCnt) : 0.0;
+            $wmScale = ($wmCount >= 8 && $wmAvgReal >= 80) ? 5 : ($wmCount >= 4 ? 4 : ($wmCount >= 2 ? 3 : 2));
+            $metrics['2.2'] = [
+                'has_data' => true,
+                'scale'    => $wmScale,
+                'ach_pct'  => $wmRealCnt > 0 ? round(min(100.0, $wmAvgReal), 1) : round(min(100.0, ($wmCount / 8.0) * 100.0), 1),
+                'label'    => 'Rapat Mingguan (Weekly Meeting)',
+                'group'    => 'budaya_rapat',
+                'source'   => 'Kalender Kerja & MoM Rapat (Weekly Meeting)',
+                'info'     => "{$wmCount} Rapat Mingguan, realisasi komitmen rata-rata " . round($wmAvgReal, 1) . "%"
+            ];
+        } else {
+            $metrics['2.2'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Rapat Mingguan (Weekly Meeting)',
+                'group'    => 'budaya_rapat',
+                'source'   => 'Kalender Kerja & MoM Rapat (Weekly Meeting)',
+                'info'     => 'Belum ada agenda Weekly Meeting tercatat'
+            ];
         }
-        $wmAvgReal = $wmCount > 0 ? ($wmRealSum / $wmCount) : 80.0;
-        $wmScale = $wmCount >= 8 && $wmAvgReal >= 80 ? 5 : ($wmCount >= 4 ? 4 : 3);
-        $metrics['2.2'] = ['scale' => $wmScale, 'ach_pct' => ($wmScale / 5) * 100, 'info' => "{$wmCount} Rapat Mingguan, realisasi komitmen rata-rata " . round($wmAvgReal, 1) . "%"];
 
         // 4. Monthly Review MM (Indikator 2.3)
         $mmCount = (int)(Database::fetch(
@@ -2051,8 +2104,28 @@ class DeputiController extends Controller {
              WHERE category = 'Monthly Review' AND academic_year_id = ? AND (deputi_user_id = ? OR deputi_user_id = 0)",
             [$taId, $deputiUserId]
         )['cnt'] ?? 0);
-        $mmScale = $mmCount >= 4 ? 5 : ($mmCount >= 2 ? 4 : 3);
-        $metrics['2.3'] = ['scale' => $mmScale, 'ach_pct' => ($mmScale / 5) * 100, 'info' => "{$mmCount} kali Monthly Review terjadwal"];
+        if ($mmCount > 0) {
+            $mmScale = $mmCount >= 4 ? 5 : ($mmCount >= 2 ? 4 : 3);
+            $metrics['2.3'] = [
+                'has_data' => true,
+                'scale'    => $mmScale,
+                'ach_pct'  => round(min(100.0, ($mmCount / 4.0) * 100.0), 1),
+                'label'    => 'Monthly Review (MM)',
+                'group'    => 'budaya_rapat',
+                'source'   => 'Kalender Kerja Deputi (Kategori: Monthly Review)',
+                'info'     => "{$mmCount} kali Monthly Review terjadwal"
+            ];
+        } else {
+            $metrics['2.3'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Monthly Review (MM)',
+                'group'    => 'budaya_rapat',
+                'source'   => 'Kalender Kerja Deputi (Kategori: Monthly Review)',
+                'info'     => 'Belum ada Monthly Review terjadwal'
+            ];
+        }
 
         // 5. Management Review MR (Indikator 2.4)
         $mrCount = (int)(Database::fetch(
@@ -2060,8 +2133,28 @@ class DeputiController extends Controller {
              WHERE category = 'Management Review' AND academic_year_id = ? AND (deputi_user_id = ? OR deputi_user_id = 0)",
             [$taId, $deputiUserId]
         )['cnt'] ?? 0);
-        $mrScale = $mrCount >= 2 ? 5 : ($mrCount >= 1 ? 4 : 3);
-        $metrics['2.4'] = ['scale' => $mrScale, 'ach_pct' => ($mrScale / 5) * 100, 'info' => "{$mrCount} Management Review terlaksana"];
+        if ($mrCount > 0) {
+            $mrScale = $mrCount >= 2 ? 5 : 4;
+            $metrics['2.4'] = [
+                'has_data' => true,
+                'scale'    => $mrScale,
+                'ach_pct'  => round(min(100.0, ($mrCount / 2.0) * 100.0), 1),
+                'label'    => 'Management Review (MR)',
+                'group'    => 'budaya_rapat',
+                'source'   => 'Kalender Kerja Deputi (Kategori: Management Review)',
+                'info'     => "{$mrCount} Management Review terlaksana"
+            ];
+        } else {
+            $metrics['2.4'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Management Review (MR)',
+                'group'    => 'budaya_rapat',
+                'source'   => 'Kalender Kerja Deputi (Kategori: Management Review)',
+                'info'     => 'Belum ada Management Review terlaksana'
+            ];
+        }
 
         // 6. Ketepatan Undangan & MoM 24h (Indikator 2.5)
         $momTimeliness = Database::fetch(
@@ -2074,12 +2167,30 @@ class DeputiController extends Controller {
         );
         $totMom = (int)($momTimeliness['total_mom'] ?? 0);
         $ontimeMom = (int)($momTimeliness['on_time_mom'] ?? 0);
-        $momPct = $totMom > 0 ? ($ontimeMom / $totMom) * 100 : 90.0;
-        $momScale = $momPct >= 90 ? 5 : ($momPct >= 80 ? 4 : 3);
-        $metrics['2.5'] = ['scale' => $momScale, 'ach_pct' => ($momScale / 5) * 100, 'info' => "{$ontimeMom} dari {$totMom} MoM diunggah tepat waktu (<=24 jam)"];
+        if ($totMom > 0) {
+            $momPct = round(($ontimeMom / $totMom) * 100, 1);
+            $momScale = $momPct >= 90 ? 5 : ($momPct >= 80 ? 4 : ($momPct >= 65 ? 3 : ($momPct >= 45 ? 2 : 1)));
+            $metrics['2.5'] = [
+                'has_data' => true,
+                'scale'    => $momScale,
+                'ach_pct'  => $momPct,
+                'label'    => 'Ketepatan Upload MoM (<=24 Jam)',
+                'group'    => 'budaya_rapat',
+                'source'   => 'MoM Rapat Kalender Kerja Deputi',
+                'info'     => "{$ontimeMom} dari {$totMom} MoM diunggah tepat waktu ({$momPct}%)"
+            ];
+        } else {
+            $metrics['2.5'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Ketepatan Upload MoM (<=24 Jam)',
+                'group'    => 'budaya_rapat',
+                'source'   => 'MoM Rapat Kalender Kerja Deputi',
+                'info'     => 'Belum ada MoM rapat yang diunggah'
+            ];
+        }
 
-        // 7. Evaluasi Kinerja Kepala Sekolah (Indikator 3.1)
-        // Ambil data ketercapaian penilaian sikap & administrasi KS
         // 7. Evaluasi Kinerja Kepala Sekolah (Indikator 3.1) - Berdasarkan Ketepatan Waktu Administrasi KS
         self::ensureDeadlinesKsColumns();
         $ksDeadlinesCheck = Database::fetch("
@@ -2106,10 +2217,17 @@ class DeputiController extends Controller {
         $ontimePassed = (int)($ksDeadlinesCheck['ontime_approved'] ?? 0);
 
         if ($totPassed > 0) {
-            $ontimeRatio = ($ontimePassed / $totPassed) * 100;
+            $ontimeRatio = round(($ontimePassed / $totPassed) * 100, 1);
             $ksScale = $ontimeRatio >= 90 ? 5 : ($ontimeRatio >= 80 ? 4 : ($ontimeRatio >= 65 ? 3 : ($ontimeRatio >= 50 ? 2 : 1)));
-            $ksAchPct = round(($ksScale / 5) * 100, 1);
-            $infoText = "Ketepatan waktu berkas KS binaan: " . round($ontimeRatio, 1) . "% ({$ontimePassed}/{$totPassed} dokumen jatuh tempo on-time)";
+            $metrics['3.1'] = [
+                'has_data' => true,
+                'scale'    => $ksScale,
+                'ach_pct'  => $ontimeRatio,
+                'label'    => 'Ketepatan Administrasi Kepala Sekolah',
+                'group'    => 'sdm_ks',
+                'source'   => 'Deadline & Upload Administrasi KS Unit Binaan',
+                'info'     => "Ketepatan berkas KS: {$ontimeRatio}% ({$ontimePassed}/{$totPassed} dokumen jatuh tempo on-time)"
+            ];
         } else {
             $allKsUploads = Database::fetch("
                 SELECT 
@@ -2122,27 +2240,71 @@ class DeputiController extends Controller {
             $totUp = (int)($allKsUploads['total_up'] ?? 0);
             $onUp = (int)($allKsUploads['ontime_up'] ?? 0);
             if ($totUp > 0) {
-                $ratio = ($onUp / $totUp) * 100;
-                $ksScale = $ratio >= 90 ? 5 : ($ratio >= 80 ? 4 : ($ratio >= 65 ? 3 : 2));
-                $ksAchPct = round(($ksScale / 5) * 100, 1);
-                $infoText = "Ketepatan berkas KS binaan: " . round($ratio, 1) . "% ({$onUp}/{$totUp} berkas tepat waktu)";
+                $ratio = round(($onUp / $totUp) * 100, 1);
+                $ksScale = $ratio >= 90 ? 5 : ($ratio >= 80 ? 4 : ($ratio >= 65 ? 3 : ($ratio >= 45 ? 2 : 1)));
+                $metrics['3.1'] = [
+                    'has_data' => true,
+                    'scale'    => $ksScale,
+                    'ach_pct'  => $ratio,
+                    'label'    => 'Ketepatan Administrasi Kepala Sekolah',
+                    'group'    => 'sdm_ks',
+                    'source'   => 'Upload Administrasi KS Unit Binaan',
+                    'info'     => "Ketepatan berkas KS: {$ratio}% ({$onUp}/{$totUp} berkas tepat waktu)"
+                ];
             } else {
-                $ksScale = 4;
-                $ksAchPct = 80.0;
-                $infoText = "Batas waktu administrasi KS diset, menunggu siklus pengumpulan";
+                $metrics['3.1'] = [
+                    'has_data' => false,
+                    'scale'    => 0,
+                    'ach_pct'  => 0.0,
+                    'label'    => 'Ketepatan Administrasi Kepala Sekolah',
+                    'group'    => 'sdm_ks',
+                    'source'   => 'Deadline & Upload Administrasi KS Unit Binaan',
+                    'info'     => 'Belum ada berkas administrasi KS yang masuk'
+                ];
             }
         }
-        $metrics['3.1'] = ['scale' => $ksScale, 'ach_pct' => $ksAchPct, 'info' => $infoText];
 
         // 8. Pengawasan Penilaian Kinerja Guru PKG (Indikator 3.2)
         $guruStats = Database::fetch(
             "SELECT COUNT(e.id) as total_guru
              FROM employees e 
              WHERE e.unit_id IN ({$inUnits}) AND e.status = 'Aktif' AND e.is_deleted = 0
-               AND (e.level_posisi LIKE '%Guru%' OR e.position LIKE '%Guru%')"
+               AND (e.level_posisi LIKE '%Guru%' OR e.position LIKE '%Guru%' OR e.level_posisi LIKE '%Wali%')"
         );
         $totGuru = (int)($guruStats['total_guru'] ?? 0);
-        $metrics['3.2'] = ['scale' => 5, 'ach_pct' => 100.0, 'info' => "{$totGuru} guru di unit binaan telah terdata di siklus PKG"];
+        $assessedGuruRow = Database::fetch(
+            "SELECT COUNT(DISTINCT aa.employee_id) as cnt
+             FROM akfi_assessments aa
+             JOIN employees e ON aa.employee_id = e.id
+             WHERE aa.unit_id IN ({$inUnits}) AND aa.academic_year_id = ?
+               AND e.status = 'Aktif' AND e.is_deleted = 0
+               AND (e.level_posisi LIKE '%Guru%' OR e.position LIKE '%Guru%' OR e.level_posisi LIKE '%Wali%')",
+            [$taId]
+        );
+        $assessedGuru = (int)($assessedGuruRow['cnt'] ?? 0);
+        if ($assessedGuru > 0 && $totGuru > 0) {
+            $pkgPct = round(min(100.0, ($assessedGuru / $totGuru) * 100.0), 1);
+            $pkgScale = $pkgPct >= 90 ? 5 : ($pkgPct >= 75 ? 4 : ($pkgPct >= 60 ? 3 : ($pkgPct >= 40 ? 2 : 1)));
+            $metrics['3.2'] = [
+                'has_data' => true,
+                'scale'    => $pkgScale,
+                'ach_pct'  => $pkgPct,
+                'label'    => 'Pengawasan Penilaian Kinerja Guru (AKFI/PKG)',
+                'group'    => 'sdm_ks',
+                'source'   => 'Data Pegawai & Rapor AKFI Guru Unit Binaan',
+                'info'     => "{$assessedGuru} dari {$totGuru} guru memiliki rapor AKFI aktif ({$pkgPct}%)"
+            ];
+        } else {
+            $metrics['3.2'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Pengawasan Penilaian Kinerja Guru (AKFI/PKG)',
+                'group'    => 'sdm_ks',
+                'source'   => 'Data Pegawai & Rapor AKFI Guru Unit Binaan',
+                'info'     => "0 / {$totGuru} guru memiliki rapor AKFI TA ini"
+            ];
+        }
 
         // 9. Pelatihan SDM (Indikator 3.3)
         $trainCount = (int)(Database::fetch(
@@ -2150,8 +2312,28 @@ class DeputiController extends Controller {
              WHERE category = 'Pelatihan SDM' AND academic_year_id = ? AND (deputi_user_id = ? OR deputi_user_id = 0)",
             [$taId, $deputiUserId]
         )['cnt'] ?? 0);
-        $trainScale = $trainCount >= 2 ? 5 : ($trainCount >= 1 ? 4 : 3);
-        $metrics['3.3'] = ['scale' => $trainScale, 'ach_pct' => ($trainScale / 5) * 100, 'info' => "{$trainCount} program pelatihan SDM tercatat di kalender"];
+        if ($trainCount > 0) {
+            $trainScale = $trainCount >= 2 ? 5 : 4;
+            $metrics['3.3'] = [
+                'has_data' => true,
+                'scale'    => $trainScale,
+                'ach_pct'  => round(min(100.0, ($trainCount / 2.0) * 100.0), 1),
+                'label'    => 'Pelatihan & Pembinaan SDM',
+                'group'    => 'sdm_ks',
+                'source'   => 'Kalender Kerja Deputi (Kategori: Pelatihan SDM)',
+                'info'     => "{$trainCount} program pelatihan SDM tercatat di kalender"
+            ];
+        } else {
+            $metrics['3.3'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Pelatihan & Pembinaan SDM',
+                'group'    => 'sdm_ks',
+                'source'   => 'Kalender Kerja Deputi (Kategori: Pelatihan SDM)',
+                'info'     => 'Belum ada program pelatihan SDM tercatat'
+            ];
+        }
 
         // 10. Reward / Best Performance Guru (Indikator 3.4)
         $badgeCount = (int)(Database::fetch(
@@ -2160,8 +2342,15 @@ class DeputiController extends Controller {
              WHERE e.unit_id IN ({$inUnits}) AND b.academic_year_id = ?",
             [$taId]
         )['cnt'] ?? 0);
-        $badgeScale = $badgeCount >= 1 ? 5 : 3;
-        $metrics['3.4'] = ['scale' => $badgeScale, 'ach_pct' => ($badgeScale / 5) * 100, 'info' => "{$badgeCount} lencana penghargaan telah disematkan"];
+        $metrics['3.4'] = [
+            'has_data' => $badgeCount > 0,
+            'scale'    => $badgeCount > 0 ? 5 : 0,
+            'ach_pct'  => $badgeCount > 0 ? 100.0 : 0.0,
+            'label'    => 'Reward / Best Performance Guru',
+            'group'    => 'sdm_ks',
+            'source'   => 'Badge Penghargaan SDM Unit Binaan',
+            'info'     => $badgeCount > 0 ? "{$badgeCount} lencana penghargaan telah disematkan" : 'Belum ada lencana penghargaan diberikan'
+        ];
 
         // 11. Timeplan SPMB, PGB, RAPBS (Indikator 4.1)
         $timeplanCount = (int)(Database::fetch(
@@ -2169,17 +2358,80 @@ class DeputiController extends Controller {
              WHERE category = 'Timeplan SPMB/PGB/RAPBS' AND academic_year_id = ? AND (deputi_user_id = ? OR deputi_user_id = 0)",
             [$taId, $deputiUserId]
         )['cnt'] ?? 0);
-        $tpScale = $timeplanCount >= 1 ? 5 : 4;
-        $metrics['4.1'] = ['scale' => $tpScale, 'ach_pct' => ($tpScale / 5) * 100, 'info' => "Timeplan tahunan terekam di sistem"];
+        $metrics['4.1'] = [
+            'has_data' => $timeplanCount > 0,
+            'scale'    => $timeplanCount > 0 ? 5 : 0,
+            'ach_pct'  => $timeplanCount > 0 ? 100.0 : 0.0,
+            'label'    => 'Timeplan SPMB, PGB & RAPBS',
+            'group'    => 'rapbs_laporan',
+            'source'   => 'Kalender Kerja Deputi (Kategori: Timeplan SPMB/PGB/RAPBS)',
+            'info'     => $timeplanCount > 0 ? "{$timeplanCount} agenda timeplan tahunan terekam" : 'Belum ada agenda timeplan di kalender'
+        ];
 
         // 12. Review & Pengawasan RAPBS (Indikator 4.2)
         $rapbsHeaders = Database::fetchAll("SELECT status FROM rapbs_headers WHERE unit_id IN ({$inUnits}) AND academic_year_id = ?", [$taId]);
-        $hasRapbs = count($rapbsHeaders) > 0;
-        $rapbsScale = $hasRapbs ? 5 : 3;
-        $metrics['4.2'] = ['scale' => $rapbsScale, 'ach_pct' => ($rapbsScale / 5) * 100, 'info' => count($rapbsHeaders) . " unit binaan memiliki dokumen RAPBS aktif"];
+        $totUnitsCnt = max(1, count($unitIds));
+        $rapbsCnt = count($rapbsHeaders);
+        if ($rapbsCnt > 0) {
+            $rapbsCovPct = round(min(100.0, ($rapbsCnt / $totUnitsCnt) * 100.0), 1);
+            $rapbsScale = $rapbsCovPct >= 90 ? 5 : ($rapbsCovPct >= 60 ? 4 : 3);
+            $metrics['4.2'] = [
+                'has_data' => true,
+                'scale'    => $rapbsScale,
+                'ach_pct'  => $rapbsCovPct,
+                'label'    => 'Review & Pengawasan RAPBS Unit',
+                'group'    => 'rapbs_laporan',
+                'source'   => 'Dokumen RAPBS Unit Binaan',
+                'info'     => "{$rapbsCnt} dari {$totUnitsCnt} unit binaan memiliki dokumen RAPBS aktif"
+            ];
+        } else {
+            $metrics['4.2'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Review & Pengawasan RAPBS Unit',
+                'group'    => 'rapbs_laporan',
+                'source'   => 'Dokumen RAPBS Unit Binaan',
+                'info'     => 'Belum ada dokumen RAPBS unit binaan pada TA ini'
+            ];
+        }
 
         // 13. Analisa Actual vs Anggaran RAPBS (Indikator 4.3)
-        $metrics['4.3'] = ['scale' => 4, 'ach_pct' => 80.0, 'info' => "Dashboard Pos 501-509 aktif terpantau"];
+        $rapbsAgg = Database::fetch(
+            "SELECT COUNT(ri.id) as item_cnt,
+                    COALESCE(SUM(ri.plan_amount), 0) as tot_plan,
+                    COALESCE(SUM(ri.real_amount), 0) as tot_real
+             FROM rapbs_items ri
+             JOIN rapbs_headers rh ON ri.header_id = rh.id
+             WHERE rh.unit_id IN ({$inUnits}) AND rh.academic_year_id = ?",
+            [$taId]
+        );
+        $rapbsItemCnt = (int)($rapbsAgg['item_cnt'] ?? 0);
+        $totPlan = (float)($rapbsAgg['tot_plan'] ?? 0);
+        $totReal = (float)($rapbsAgg['tot_real'] ?? 0);
+        if ($rapbsItemCnt > 0 && $totReal > 0) {
+            $serapanPct = $totPlan > 0 ? round(min(100.0, ($totReal / $totPlan) * 100.0), 1) : 100.0;
+            $realScale = $serapanPct <= 100.0 ? ($serapanPct >= 50.0 ? 5 : 4) : 3;
+            $metrics['4.3'] = [
+                'has_data' => true,
+                'scale'    => $realScale,
+                'ach_pct'  => $serapanPct,
+                'label'    => 'Realisasi vs Anggaran RAPBS (501–509)',
+                'group'    => 'rapbs_laporan',
+                'source'   => 'Realisasi Pos RAPBS 501–509 & PO Unit Binaan',
+                'info'     => "Serapan {$serapanPct}% (Rp " . number_format($totReal, 0, ',', '.') . " / Rp " . number_format($totPlan, 0, ',', '.') . ")"
+            ];
+        } else {
+            $metrics['4.3'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Realisasi vs Anggaran RAPBS (501–509)',
+                'group'    => 'rapbs_laporan',
+                'source'   => 'Realisasi Pos RAPBS 501–509 & PO Unit Binaan',
+                'info'     => $rapbsItemCnt > 0 ? 'Pos RAPBS tersedia, belum ada realisasi anggaran (Rp 0)' : 'Belum ada item realisasi RAPBS unit binaan'
+            ];
+        }
 
         // 14. Pengumpulan Laporan Bulanan Unit tgl 28 (Indikator 5.1)
         $uploadStats = Database::fetch(
@@ -2191,9 +2443,29 @@ class DeputiController extends Controller {
         );
         $totU = (int)($uploadStats['total_upl'] ?? 0);
         $onU = (int)($uploadStats['on_time_upl'] ?? 0);
-        $uPct = $totU > 0 ? ($onU / $totU) * 100 : 85.0;
-        $uScale = $uPct >= 90 ? 5 : ($uPct >= 80 ? 4 : 3);
-        $metrics['5.1'] = ['scale' => $uScale, 'ach_pct' => ($uScale / 5) * 100, 'info' => "{$onU} dari {$totU} laporan diunggah tepat waktu (<= tgl 28)"];
+        if ($totU > 0) {
+            $uPct = round(($onU / $totU) * 100, 1);
+            $uScale = $uPct >= 90 ? 5 : ($uPct >= 80 ? 4 : ($uPct >= 65 ? 3 : ($uPct >= 45 ? 2 : 1)));
+            $metrics['5.1'] = [
+                'has_data' => true,
+                'scale'    => $uScale,
+                'ach_pct'  => $uPct,
+                'label'    => 'Ketepatan Laporan Bulanan Unit (<= tgl 28)',
+                'group'    => 'rapbs_laporan',
+                'source'   => 'Upload Administrasi & Laporan Bulanan Unit',
+                'info'     => "{$onU} dari {$totU} laporan diunggah tepat waktu ({$uPct}%)"
+            ];
+        } else {
+            $metrics['5.1'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Ketepatan Laporan Bulanan Unit (<= tgl 28)',
+                'group'    => 'rapbs_laporan',
+                'source'   => 'Upload Administrasi & Laporan Bulanan Unit',
+                'info'     => 'Belum ada laporan bulanan unit yang diunggah'
+            ];
+        }
 
         // 15. KKM Siswa terhadap Standar KPI Deputi (Indikator 5.2 - Terintegrasi Modul Tahfidz, Tahsin, & Mapel)
         $kpiStandards = Database::fetchAll("SELECT * FROM deputi_kpi_standards WHERE unit_id IN ({$inUnits}) AND academic_year_id = ?", [$taId]);
@@ -2223,36 +2495,99 @@ class DeputiController extends Controller {
                 $avgKpiRatio = round($ratioSum / $activeEvalCount, 1);
                 $kpiScale = $avgKpiRatio >= 90 ? 5 : ($avgKpiRatio >= 75 ? 4 : ($avgKpiRatio >= 60 ? 3 : ($avgKpiRatio >= 40 ? 2 : 1)));
                 $extraInfo = !empty($tahfidzTahsinSummary) ? ' (' . implode(', ', array_slice($tahfidzTahsinSummary, 0, 4)) . ')' : '';
-                $kpiInfo = "{$metStandards}/" . count($kpiStandards) . " standar KPI tercapai, rata-rata realisasi {$avgKpiRatio}% terhadap target{$extraInfo}";
+                $metrics['5.2'] = [
+                    'has_data' => true,
+                    'scale'    => $kpiScale,
+                    'ach_pct'  => $avgKpiRatio,
+                    'label'    => 'Ketuntasan KKM & Standar KPI Mutu Siswa',
+                    'group'    => 'mutu_supervisi',
+                    'source'   => 'Standar KPI Mutu, Nilai Bulanan & Halaqah Tahfidz',
+                    'info'     => "{$metStandards}/" . count($kpiStandards) . " standar KPI tercapai, rata-rata realisasi {$avgKpiRatio}%{$extraInfo}"
+                ];
             } else {
-                $kpiScale = 4;
-                $kpiInfo = count($kpiStandards) . " standar KPI mutu aktif (menunggu populasi nilai siswa)";
+                $metrics['5.2'] = [
+                    'has_data' => false,
+                    'scale'    => 0,
+                    'ach_pct'  => 0.0,
+                    'label'    => 'Ketuntasan KKM & Standar KPI Mutu Siswa',
+                    'group'    => 'mutu_supervisi',
+                    'source'   => 'Standar KPI Mutu, Nilai Bulanan & Halaqah Tahfidz',
+                    'info'     => count($kpiStandards) . " standar KPI aktif, belum ada nilai siswa masuk"
+                ];
             }
         } else {
-            $kpiScale = 3;
-            $kpiInfo = "Belum ada standar KPI mutu mapel yang ditetapkan";
+            $metrics['5.2'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Ketuntasan KKM & Standar KPI Mutu Siswa',
+                'group'    => 'mutu_supervisi',
+                'source'   => 'Standar KPI Mutu, Nilai Bulanan & Halaqah Tahfidz',
+                'info'     => 'Belum ada standar KPI mutu mapel ditetapkan'
+            ];
         }
-        $metrics['5.2'] = ['scale' => $kpiScale, 'ach_pct' => ($kpiScale / 5) * 100, 'info' => $kpiInfo];
 
         // 16. Supervisi 8 Standar Pendidikan (Indikator 6.1)
         $supervisi = Database::fetch(
-            "SELECT AVG(final_score) as avg_score 
+            "SELECT COUNT(*) as cnt, AVG(final_score) as avg_score 
              FROM supervisi_sessions 
              WHERE unit_id IN ({$inUnits}) AND academic_year_id = ?",
             [$taId]
         );
-        $avgSnp = (float)($supervisi['avg_score'] ?? 82.5);
-        $snpScale = $avgSnp >= 85 ? 5 : ($avgSnp >= 75 ? 4 : 3);
-        $metrics['6.1'] = ['scale' => $snpScale, 'ach_pct' => ($snpScale / 5) * 100, 'info' => "Rata-rata skor 8 SNP unit binaan: " . round($avgSnp, 1)];
+        $supCnt = (int)($supervisi['cnt'] ?? 0);
+        if ($supCnt > 0) {
+            $avgSnp = round((float)$supervisi['avg_score'], 1);
+            $snpScale = $avgSnp >= 85 ? 5 : ($avgSnp >= 75 ? 4 : ($avgSnp >= 65 ? 3 : ($avgSnp >= 50 ? 2 : 1)));
+            $metrics['6.1'] = [
+                'has_data' => true,
+                'scale'    => $snpScale,
+                'ach_pct'  => round(min(100.0, $avgSnp), 1),
+                'label'    => 'Supervisi 8 Standar Pendidikan (SNP)',
+                'group'    => 'mutu_supervisi',
+                'source'   => 'Sesi Supervisi Kelas Unit Binaan',
+                'info'     => "Rata-rata skor supervisi: {$avgSnp} dari {$supCnt} sesi"
+            ];
+        } else {
+            $metrics['6.1'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Supervisi 8 Standar Pendidikan (SNP)',
+                'group'    => 'mutu_supervisi',
+                'source'   => 'Sesi Supervisi Kelas Unit Binaan',
+                'info'     => 'Belum ada sesi supervisi kelas tercatat'
+            ];
+        }
 
         // 17. Rekap Kepuasan Stakeholders (Indikator 6.3)
         $survey = Database::fetch(
-            "SELECT AVG(score_pct) as avg_pct FROM survey_responses WHERE unit_id IN ({$inUnits}) AND academic_year_id = ?",
+            "SELECT COUNT(*) as cnt, AVG(score_pct) as avg_pct FROM survey_responses WHERE unit_id IN ({$inUnits}) AND academic_year_id = ?",
             [$taId]
         );
-        $avgSurv = (float)($survey['avg_pct'] ?? 84.0);
-        $survScale = $avgSurv >= 85 ? 5 : ($avgSurv >= 75 ? 4 : 3);
-        $metrics['6.3'] = ['scale' => $survScale, 'ach_pct' => ($survScale / 5) * 100, 'info' => "Indeks kepuasan stakeholders: " . round($avgSurv, 1) . "%"];
+        $survCnt = (int)($survey['cnt'] ?? 0);
+        if ($survCnt > 0) {
+            $avgSurv = round((float)$survey['avg_pct'], 1);
+            $survScale = $avgSurv >= 85 ? 5 : ($avgSurv >= 75 ? 4 : ($avgSurv >= 65 ? 3 : ($avgSurv >= 50 ? 2 : 1)));
+            $metrics['6.3'] = [
+                'has_data' => true,
+                'scale'    => $survScale,
+                'ach_pct'  => round(min(100.0, $avgSurv), 1),
+                'label'    => 'Indeks Kepuasan Stakeholders',
+                'group'    => 'mutu_supervisi',
+                'source'   => 'Survei Kepuasan Stakeholders Unit Binaan',
+                'info'     => "Indeks kepuasan: {$avgSurv}% ({$survCnt} responden)"
+            ];
+        } else {
+            $metrics['6.3'] = [
+                'has_data' => false,
+                'scale'    => 0,
+                'ach_pct'  => 0.0,
+                'label'    => 'Indeks Kepuasan Stakeholders',
+                'group'    => 'mutu_supervisi',
+                'source'   => 'Survei Kepuasan Stakeholders Unit Binaan',
+                'info'     => 'Belum ada respons survei stakeholders'
+            ];
+        }
 
         return $metrics;
     }
