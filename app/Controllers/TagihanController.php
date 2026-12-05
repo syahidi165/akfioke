@@ -1937,6 +1937,38 @@ class TagihanController extends Controller {
         }
 
         if ($foundFile === null) {
+            // Fallback: cek apakah berkas sudah dipindahkan ke Cold Storage NAS
+            $coldRel = preg_replace('#^uploads/#', '', $relPath);
+            try {
+                $coldDriver = \Core\Storage\StorageManager::cold();
+                if ($coldDriver->exists($coldRel)) {
+                    $coldBytes = $coldDriver->get($coldRel);
+                    if ($coldBytes !== null && $coldBytes !== false) {
+                        $ext = strtolower(pathinfo($coldRel, PATHINFO_EXTENSION));
+                        $mimeMap = [
+                            'pdf'  => 'application/pdf',
+                            'jpg'  => 'image/jpeg',
+                            'jpeg' => 'image/jpeg',
+                            'png'  => 'image/png'
+                        ];
+                        $mime = $mimeMap[$ext] ?? 'application/octet-stream';
+                        $safeFilename = basename($coldRel);
+
+                        while (ob_get_level() > 0) {
+                            ob_end_clean();
+                        }
+
+                        header('Content-Type: ' . $mime);
+                        header('Content-Disposition: inline; filename="' . str_replace('"', '', $safeFilename) . '"');
+                        header('Content-Length: ' . (string)strlen($coldBytes));
+                        header('X-Content-Type-Options: nosniff');
+                        header('Cache-Control: private, max-age=3600');
+                        echo $coldBytes;
+                        return;
+                    }
+                }
+            } catch (\Throwable $eCold) {}
+
             http_response_code(404);
             header('Content-Type: text/plain; charset=UTF-8');
             echo 'Berkas dokumen TTD tidak ditemukan di server.';

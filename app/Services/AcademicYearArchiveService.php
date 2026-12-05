@@ -23,12 +23,21 @@ class AcademicYearArchiveService {
         'class_schedules',
         'class_students',
         'classes',
+        'deputi_calendar_events',
+        'deputi_kpi_standards',
+        'deputi_rapor_evaluations',
+        'deputi_rapor_weights',
         'employee_attendance',
+        'employee_badges',
         'guru_berprestasi',
         'karya_ilmiah_guru',
         'kegiatan_luar_kbm',
+        'kurikulum_struktur_items',
+        'kurikulum_struktur_meta',
         'panitia_lomba_assignments',
         'prestasi_siswa',
+        'purchase_orders',
+        'rapbs_headers',
         'schedule_time_slots',
         'spmb_registrations',
         'spmb_targets',
@@ -45,6 +54,72 @@ class AcademicYearArchiveService {
         'teacher_subjects',
         'unit_administrasi_deadlines',
     ];
+
+    /**
+     * Pindahkan 1 berkas Hot Storage ke Cold Storage dengan deduplikasi dan catat ke archived_files.
+     */
+    protected static function archiveSingleHotFile(
+        int $taId,
+        string $tableName,
+        int $recordId,
+        ?string $rawPath,
+        array &$processedPaths,
+        int &$movedFilesCount,
+        int &$totalBytesMoved,
+        int &$skippedFiles,
+        array &$errors
+    ): void {
+        $path = ltrim(str_replace('\\', '/', trim((string)$rawPath)), '/');
+        if ($path === '') return;
+
+        // Normalisasi jika path diawali 'uploads/' (mis. signed_fr8001c_path)
+        $coldRel = preg_replace('#^uploads/#', '', $path);
+        if (isset($processedPaths[$coldRel])) return;
+        $processedPaths[$coldRel] = true;
+
+        $loc = StorageManager::locate($coldRel);
+        if ($loc['exists'] && $loc['tier'] === 'hot') {
+            $fileSize = (int)$loc['size'];
+            if (StorageManager::moveToCold($coldRel)) {
+                $movedFilesCount++;
+                $totalBytesMoved += $fileSize;
+                Database::execute(
+                    "INSERT INTO archived_files (academic_year_id, table_name, record_id, original_path, cold_path, file_size) 
+                     VALUES (?, ?, ?, ?, ?, ?)",
+                    [$taId, $tableName, $recordId, $coldRel, $coldRel, $fileSize]
+                );
+            } else {
+                $errors[] = "Gagal memindahkan berkas {$tableName}: {$coldRel}";
+            }
+            return;
+        }
+
+        if ($loc['exists'] && $loc['tier'] === 'cold') {
+            $skippedFiles++;
+            return;
+        }
+
+        // Fallback khusus berkas di public/uploads/... (mis. signed_fr8001c_path / signed_fr8001d_path)
+        if (strpos($path, 'uploads/') === 0) {
+            $publicAbs = dirname(__DIR__, 2) . '/public/' . $path;
+            if (is_file($publicAbs)) {
+                $fileSize = (int)@filesize($publicAbs);
+                $bytes = @file_get_contents($publicAbs);
+                if ($bytes !== false && StorageManager::cold()->put($coldRel, $bytes)) {
+                    @unlink($publicAbs);
+                    $movedFilesCount++;
+                    $totalBytesMoved += $fileSize;
+                    Database::execute(
+                        "INSERT INTO archived_files (academic_year_id, table_name, record_id, original_path, cold_path, file_size) 
+                         VALUES (?, ?, ?, ?, ?, ?)",
+                        [$taId, $tableName, $recordId, $coldRel, $coldRel, $fileSize]
+                    );
+                } else {
+                    $errors[] = "Gagal memindahkan berkas publik {$tableName}: {$path}";
+                }
+            }
+        }
+    }
 
     /**
      * Pindahkan seluruh data arsip Tahun Ajaran lampau dari Hot Storage (Hosting)
@@ -81,64 +156,145 @@ class AcademicYearArchiveService {
         $totalBytesMoved = 0;
         $skippedFiles = 0;
         $errors = [];
+        $processedPaths = [];
 
-        // 1. CARI DAN PINDAHKAN SELURUH BERKAS UPLOAD TERKAIT TAHUN AJARAN INI
-        // a. Dari tabel administrasi_uploads
-        $adminUploads = Database::fetchAll(
-            "SELECT id, file_path, file_size FROM administrasi_uploads WHERE academic_year_id = ? AND file_path != '' AND file_path IS NOT NULL",
-            [$taId]
-        );
-
-        foreach ($adminUploads as $doc) {
-            $path = $doc['file_path'];
-            $loc = StorageManager::locate($path);
-
-            if ($loc['exists'] && $loc['tier'] === 'hot') {
-                $fileSize = $loc['size'];
-                $moved = StorageManager::moveToCold($path);
-                if ($moved) {
-                    $movedFilesCount++;
-                    $totalBytesMoved += $fileSize;
-
-                    // Catat ke tabel riwayat archived_files
-                    Database::execute(
-                        "INSERT INTO archived_files (academic_year_id, table_name, record_id, original_path, cold_path, file_size) 
-                         VALUES (?, 'administrasi_uploads', ?, ?, ?, ?)",
-                        [$taId, $doc['id'], $path, $path, $fileSize]
-                    );
-                } else {
-                    $errors[] = "Gagal memindahkan berkas administrasi: {$path}";
-                }
-            } elseif ($loc['exists'] && $loc['tier'] === 'cold') {
-                $skippedFiles++; // Sudah berada di cold storage
+        // 1. CARI DAN PINDAHKAN SELURUH BERKAS UPLOAD TERKAIT TAHUN AJARAN INI (8 KATEGORI)
+        // a. administrasi_uploads
+        try {
+            $adminUploads = Database::fetchAll(
+                "SELECT id, file_path FROM administrasi_uploads WHERE academic_year_id = ? AND file_path != '' AND file_path IS NOT NULL",
+                [$taId]
+            );
+            foreach ($adminUploads as $doc) {
+                self::archiveSingleHotFile($taId, 'administrasi_uploads', (int)$doc['id'], $doc['file_path'], $processedPaths, $movedFilesCount, $totalBytesMoved, $skippedFiles, $errors);
             }
-        }
+        } catch (\Throwable $e) {}
 
-        // b. Dari tabel karya_ilmiah_guru
+        // b. karya_ilmiah_guru
         try {
             $karyaDocs = Database::fetchAll(
                 "SELECT id, doc_file FROM karya_ilmiah_guru WHERE academic_year_id = ? AND doc_file != '' AND doc_file IS NOT NULL",
                 [$taId]
             );
             foreach ($karyaDocs as $karya) {
-                $path = $karya['doc_file'];
-                $loc = StorageManager::locate($path);
-                if ($loc['exists'] && $loc['tier'] === 'hot') {
-                    $fileSize = $loc['size'];
-                    if (StorageManager::moveToCold($path)) {
-                        $movedFilesCount++;
-                        $totalBytesMoved += $fileSize;
-                        Database::execute(
-                            "INSERT INTO archived_files (academic_year_id, table_name, record_id, original_path, cold_path, file_size) 
-                             VALUES (?, 'karya_ilmiah_guru', ?, ?, ?, ?)",
-                            [$taId, $karya['id'], $path, $path, $fileSize]
-                        );
-                    }
+                self::archiveSingleHotFile($taId, 'karya_ilmiah_guru', (int)$karya['id'], $karya['doc_file'], $processedPaths, $movedFilesCount, $totalBytesMoved, $skippedFiles, $errors);
+            }
+        } catch (\Throwable $e) {}
+
+        // c. deputi_meeting_moms (Lampiran MoM Rapat Deputi)
+        try {
+            $momDocs = Database::fetchAll(
+                "SELECT m.id, m.file_path
+                 FROM deputi_meeting_moms m
+                 JOIN deputi_calendar_events e ON m.event_id = e.id
+                 WHERE e.academic_year_id = ? AND m.file_path != '' AND m.file_path IS NOT NULL",
+                [$taId]
+            );
+            foreach ($momDocs as $mom) {
+                self::archiveSingleHotFile($taId, 'deputi_meeting_moms', (int)$mom['id'], $mom['file_path'], $processedPaths, $movedFilesCount, $totalBytesMoved, $skippedFiles, $errors);
+            }
+        } catch (\Throwable $e) {}
+
+        // d. prestasi_siswa (Sertifikat Prestasi Siswa)
+        try {
+            $prestasiDocs = Database::fetchAll(
+                "SELECT id, certificate_path FROM prestasi_siswa WHERE academic_year_id = ? AND certificate_path != '' AND certificate_path IS NOT NULL",
+                [$taId]
+            );
+            foreach ($prestasiDocs as $ps) {
+                self::archiveSingleHotFile($taId, 'prestasi_siswa', (int)$ps['id'], $ps['certificate_path'], $processedPaths, $movedFilesCount, $totalBytesMoved, $skippedFiles, $errors);
+            }
+        } catch (\Throwable $e) {}
+
+        // e. guru_berprestasi (Sertifikat Guru Berprestasi)
+        try {
+            $gpDocs = Database::fetchAll(
+                "SELECT id, proof_document FROM guru_berprestasi WHERE academic_year_id = ? AND proof_document != '' AND proof_document IS NOT NULL",
+                [$taId]
+            );
+            foreach ($gpDocs as $gp) {
+                self::archiveSingleHotFile($taId, 'guru_berprestasi', (int)$gp['id'], $gp['proof_document'], $processedPaths, $movedFilesCount, $totalBytesMoved, $skippedFiles, $errors);
+            }
+        } catch (\Throwable $e) {}
+
+        // f. purchase_orders & purchase_order_items (Surat Jalan, Dokumentasi Kerja, Foto Item PO kecuali yang ada di Galeri PO reusable)
+        try {
+            $poDocs = Database::fetchAll(
+                "SELECT id, delivery_letter_file, work_documentation_file
+                 FROM purchase_orders
+                 WHERE academic_year_id = ? AND (
+                    (delivery_letter_file != '' AND delivery_letter_file IS NOT NULL)
+                    OR (work_documentation_file != '' AND work_documentation_file IS NOT NULL)
+                 )",
+                [$taId]
+            );
+            foreach ($poDocs as $po) {
+                if (!empty($po['delivery_letter_file'])) {
+                    self::archiveSingleHotFile($taId, 'purchase_orders', (int)$po['id'], $po['delivery_letter_file'], $processedPaths, $movedFilesCount, $totalBytesMoved, $skippedFiles, $errors);
+                }
+                if (!empty($po['work_documentation_file'])) {
+                    self::archiveSingleHotFile($taId, 'purchase_orders', (int)$po['id'], $po['work_documentation_file'], $processedPaths, $movedFilesCount, $totalBytesMoved, $skippedFiles, $errors);
                 }
             }
-        } catch (\Throwable $e) {
-            // Lewati jika tabel/kolom tidak ditemukan
-        }
+
+            $gallerySet = [];
+            try {
+                $galRows = Database::fetchAll("SELECT file_path FROM po_photo_gallery WHERE file_path != '' AND file_path IS NOT NULL");
+                foreach ($galRows as $gr) {
+                    $gallerySet[ltrim(str_replace('\\', '/', trim((string)$gr['file_path'])), '/')] = true;
+                }
+            } catch (\Throwable $eGal) {}
+
+            $poItemPhotos = Database::fetchAll(
+                "SELECT poi.id, poi.photo
+                 FROM purchase_order_items poi
+                 JOIN purchase_orders po ON poi.po_id = po.id
+                 WHERE po.academic_year_id = ? AND poi.photo != '' AND poi.photo IS NOT NULL",
+                [$taId]
+            );
+            foreach ($poItemPhotos as $pip) {
+                $normP = ltrim(str_replace('\\', '/', trim((string)$pip['photo'])), '/');
+                if (isset($gallerySet[$normP])) continue; // Tetap di Hot Storage jika reusable di Galeri Foto PO
+                self::archiveSingleHotFile($taId, 'purchase_order_items', (int)$pip['id'], $pip['photo'], $processedPaths, $movedFilesCount, $totalBytesMoved, $skippedFiles, $errors);
+            }
+        } catch (\Throwable $e) {}
+
+        // g. scrap_report_items (Foto Berita Acara Scrap F30 dalam rentang tanggal TA)
+        try {
+            if (!empty($ta['start_date']) && !empty($ta['end_date'])) {
+                $scrapPhotos = Database::fetchAll(
+                    "SELECT sri.id, sri.photo
+                     FROM scrap_report_items sri
+                     JOIN scrap_reports sr ON sri.scrap_report_id = sr.id
+                     WHERE sr.report_date BETWEEN ? AND ? AND sri.photo != '' AND sri.photo IS NOT NULL",
+                    [$ta['start_date'], $ta['end_date']]
+                );
+                foreach ($scrapPhotos as $sp) {
+                    self::archiveSingleHotFile($taId, 'scrap_report_items', (int)$sp['id'], $sp['photo'], $processedPaths, $movedFilesCount, $totalBytesMoved, $skippedFiles, $errors);
+                }
+            }
+        } catch (\Throwable $e) {}
+
+        // h. bills (Scan TTD Orang Tua FR 8001C & FR 8001D)
+        try {
+            $billDocs = Database::fetchAll(
+                "SELECT id, signed_fr8001c_path, signed_fr8001d_path
+                 FROM bills
+                 WHERE academic_year_id = ? AND (
+                    (signed_fr8001c_path != '' AND signed_fr8001c_path IS NOT NULL)
+                    OR (signed_fr8001d_path != '' AND signed_fr8001d_path IS NOT NULL)
+                 )",
+                [$taId]
+            );
+            foreach ($billDocs as $bd) {
+                if (!empty($bd['signed_fr8001c_path'])) {
+                    self::archiveSingleHotFile($taId, 'bills', (int)$bd['id'], $bd['signed_fr8001c_path'], $processedPaths, $movedFilesCount, $totalBytesMoved, $skippedFiles, $errors);
+                }
+                if (!empty($bd['signed_fr8001d_path'])) {
+                    self::archiveSingleHotFile($taId, 'bills', (int)$bd['id'], $bd['signed_fr8001d_path'], $processedPaths, $movedFilesCount, $totalBytesMoved, $skippedFiles, $errors);
+                }
+            }
+        } catch (\Throwable $e) {}
 
         // 2. BUAT DATABASE SNAPSHOT KHUSUS TAHUN AJARAN INI KE COLD STORAGE NAS
         $snapshotFile = null;
@@ -290,6 +446,32 @@ class AcademicYearArchiveService {
             } catch (\Throwable $e) {
                 // Lanjutkan jika tabel opsional tidak ada
             }
+        }
+
+        // Ekspor juga tabel anak terkait TA yang tidak memiliki kolom academic_year_id langsung
+        $childQueries = [
+            'deputi_meeting_moms' => "SELECT m.* FROM deputi_meeting_moms m JOIN deputi_calendar_events e ON m.event_id = e.id WHERE e.academic_year_id = ?",
+            'deputi_rapor_details' => "SELECT d.* FROM deputi_rapor_details d JOIN deputi_rapor_evaluations e ON d.evaluation_id = e.id WHERE e.academic_year_id = ?",
+            'rapbs_items' => "SELECT ri.* FROM rapbs_items ri JOIN rapbs_headers rh ON ri.header_id = rh.id WHERE rh.academic_year_id = ?",
+            'purchase_order_items' => "SELECT poi.* FROM purchase_order_items poi JOIN purchase_orders po ON poi.po_id = po.id WHERE po.academic_year_id = ?",
+        ];
+        foreach ($childQueries as $cTable => $cSql) {
+            try {
+                $cRows = Database::fetchAll($cSql, [$taId]);
+                if (!empty($cRows)) {
+                    $sql .= "-- Tabel Anak: `{$cTable}` (" . count($cRows) . " data baris)\n";
+                    foreach ($cRows as $row) {
+                        $escapedValues = array_map(function ($val) use ($pdo) {
+                            if ($val === null) return 'NULL';
+                            return $pdo->quote($val);
+                        }, array_values($row));
+                        $colsEscaped = array_map(function($c) { return "`{$c}`"; }, array_keys($row));
+                        $sql .= "INSERT INTO `{$cTable}` (" . implode(', ', $colsEscaped) . ") VALUES (" . implode(', ', $escapedValues) . ");\n";
+                        $totalRows++;
+                    }
+                    $sql .= "\n";
+                }
+            } catch (\Throwable $e) {}
         }
 
         $sql .= "SET FOREIGN_KEY_CHECKS = 1;\n";
