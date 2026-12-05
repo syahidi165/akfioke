@@ -363,4 +363,12 @@ try {
     echo "[SKIP] Migrasi units.tahta_written_exam_enabled: " . $e->getMessage() . "\n";
 }
 
+// 28. Migrasi tahfidz_setoran_siswa (line_start, line_end, & index performa Mushaf Interaktif)
+try {
+    require_once __DIR__ . '/migrate_tahfidz_mushaf_lines.php';
+    echo "[OK] Migrasi tahfidz_setoran_siswa (line_start, line_end, index) selesai.\n";
+} catch (\Throwable $e) {
+    echo "[SKIP] Migrasi tahfidz_setoran_siswa lines: " . $e->getMessage() . "\n";
+}
+
 echo "=== MIGRASI SELESAI DENGAN SUKSES! ===\n";

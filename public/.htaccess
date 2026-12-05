@@ -12,10 +12,24 @@
     php_value max_execution_time 120
     php_value memory_limit 256M
 </IfModule>
+
+# Cache statis 1 tahun untuk dataset Mushaf JSON & font WOFF2
+<IfModule mod_headers.c>
+    <FilesMatch "\.(json|woff2)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
+</IfModule>
 <IfModule mod_php8.c>
     php_value upload_max_filesize 5M
     php_value post_max_size 8M
     php_value max_execution_time 120
     php_value memory_limit 256M
+</IfModule>
+
+# Cache statis 1 tahun untuk dataset Mushaf JSON & font WOFF2
+<IfModule mod_headers.c>
+    <FilesMatch "\.(json|woff2)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
 </IfModule>
 

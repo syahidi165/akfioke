@@ -48,6 +48,25 @@ class TahfidzController extends Controller {
     }
 
     /**
+     * Pastikan kolom line_start & line_end + index performa tersedia di tahfidz_setoran_siswa.
+     */
+    public static function ensureMushafLineColumns(): void {
+        static $checked = false;
+        if ($checked) return;
+        $checked = true;
+        try {
+            $c1 = Database::fetch("SHOW COLUMNS FROM tahfidz_setoran_siswa LIKE 'line_start'");
+            if (!$c1) {
+                Database::execute("ALTER TABLE tahfidz_setoran_siswa ADD COLUMN line_start TINYINT NULL AFTER page_start");
+            }
+            $c2 = Database::fetch("SHOW COLUMNS FROM tahfidz_setoran_siswa LIKE 'line_end'");
+            if (!$c2) {
+                Database::execute("ALTER TABLE tahfidz_setoran_siswa ADD COLUMN line_end TINYINT NULL AFTER page_end");
+            }
+        } catch (\Throwable $e) {}
+    }
+
+    /**
      * Resolusi target baris tahunan & bulanan berdasarkan nama kelas dan unit.
      */
     public static function resolveMonthlyTargetLinesForClassName(string $className, int $unitId, int $taId): array {
@@ -308,6 +327,7 @@ class TahfidzController extends Controller {
     public function saveSetoranSiswa(): void {
         $this->requireRole(['guru_tahfidz', 'koor_tahfidz']);
         self::ensureTahsinColumns();
+        self::ensureMushafLineColumns();
         $halaqahId = (int)($_POST['halaqah_id'] ?? 0);
         $studentId = (int)($_POST['student_id'] ?? 0);
         $monthNum = (int)($_POST['month_num'] ?? date('n'));
@@ -336,11 +356,18 @@ class TahfidzController extends Controller {
         $ayahStart = max(1, min($ayahStart, $maxVerses1));
         $ayahEnd = max(1, min($ayahEnd, $maxVerses2));
 
-        $pageStart = (int)($s1['start_page'] ?? 604);
-        $pageEnd = (int)($s2['end_page'] ?? 604);
+        $reqPageStart = (int)($_POST['page_start'] ?? 0);
+        $reqPageEnd = (int)($_POST['page_end'] ?? 0);
+        $pageStart = ($reqPageStart >= 1 && $reqPageStart <= 604) ? $reqPageStart : (int)($s1['start_page'] ?? 604);
+        $pageEnd = ($reqPageEnd >= 1 && $reqPageEnd <= 604) ? $reqPageEnd : (int)($s2['end_page'] ?? 604);
         if ($pageEnd < $pageStart) {
             $tmp = $pageStart; $pageStart = $pageEnd; $pageEnd = $tmp;
         }
+
+        $reqLineStart = (int)($_POST['line_start'] ?? 0);
+        $reqLineEnd = (int)($_POST['line_end'] ?? 0);
+        $lineStart = ($reqLineStart >= 1 && $reqLineStart <= 15) ? $reqLineStart : null;
+        $lineEnd = ($reqLineEnd >= 1 && $reqLineEnd <= 15) ? $reqLineEnd : null;
 
         $pagesCount = max(1, ($pageEnd - $pageStart + 1));
         $manualLines = (int)($_POST['lines_count'] ?? 0);
@@ -354,9 +381,9 @@ class TahfidzController extends Controller {
 
         Database::execute(
             "INSERT INTO tahfidz_setoran_siswa 
-                (halaqah_id, student_id, academic_year_id, month_num, student_type, surah_start, ayah_start, page_start, surah_end, ayah_end, page_end, lines_count, is_completed, tahfidz_score, tahsin_level, tahsin_score, is_exam_prep, exam_juz, tutor_notes, created_by_user_id) 
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)",
-            [$halaqahId, $studentId, $taId, $monthNum, $studentType, $surahStart, $ayahStart, $pageStart, $surahEnd, $ayahEnd, $pageEnd, $linesCount, $tahsinLevel, $tahsinScore, $isExamPrep, $examJuz, $tutorNotes, $userId]
+                (halaqah_id, student_id, academic_year_id, month_num, student_type, surah_start, ayah_start, page_start, line_start, surah_end, ayah_end, page_end, line_end, lines_count, is_completed, tahfidz_score, tahsin_level, tahsin_score, is_exam_prep, exam_juz, tutor_notes, created_by_user_id) 
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)",
+            [$halaqahId, $studentId, $taId, $monthNum, $studentType, $surahStart, $ayahStart, $pageStart, $lineStart, $surahEnd, $ayahEnd, $pageEnd, $lineEnd, $linesCount, $tahsinLevel, $tahsinScore, $isExamPrep, $examJuz, $tutorNotes, $userId]
         );
 
         $setoranId = Database::lastInsertId();
@@ -390,6 +417,7 @@ class TahfidzController extends Controller {
     public function updateSetoranSiswa(): void {
         $this->requireRole(['guru_tahfidz', 'koor_tahfidz']);
         self::ensureTahsinColumns();
+        self::ensureMushafLineColumns();
         $id = (int)($_POST['id'] ?? 0);
         $studentId = (int)($_POST['student_id'] ?? 0);
         $monthNum = (int)($_POST['month_num'] ?? date('n'));
@@ -420,11 +448,18 @@ class TahfidzController extends Controller {
         $ayahStart = max(1, min($ayahStart, $maxVerses1));
         $ayahEnd = max(1, min($ayahEnd, $maxVerses2));
 
-        $pageStart = (int)($s1['start_page'] ?? 604);
-        $pageEnd = (int)($s2['end_page'] ?? 604);
+        $reqPageStart = (int)($_POST['page_start'] ?? 0);
+        $reqPageEnd = (int)($_POST['page_end'] ?? 0);
+        $pageStart = ($reqPageStart >= 1 && $reqPageStart <= 604) ? $reqPageStart : (int)($s1['start_page'] ?? 604);
+        $pageEnd = ($reqPageEnd >= 1 && $reqPageEnd <= 604) ? $reqPageEnd : (int)($s2['end_page'] ?? 604);
         if ($pageEnd < $pageStart) {
             $tmp = $pageStart; $pageStart = $pageEnd; $pageEnd = $tmp;
         }
+
+        $reqLineStart = (int)($_POST['line_start'] ?? 0);
+        $reqLineEnd = (int)($_POST['line_end'] ?? 0);
+        $lineStart = ($reqLineStart >= 1 && $reqLineStart <= 15) ? $reqLineStart : null;
+        $lineEnd = ($reqLineEnd >= 1 && $reqLineEnd <= 15) ? $reqLineEnd : null;
 
         $pagesCount = max(1, ($pageEnd - $pageStart + 1));
         $manualLines = (int)($_POST['lines_count'] ?? 0);
@@ -438,13 +473,13 @@ class TahfidzController extends Controller {
         Database::execute(
             "UPDATE tahfidz_setoran_siswa SET 
                 student_id = ?, month_num = ?, student_type = ?, 
-                surah_start = ?, ayah_start = ?, page_start = ?, 
-                surah_end = ?, ayah_end = ?, page_end = ?, 
+                surah_start = ?, ayah_start = ?, page_start = ?, line_start = ?, 
+                surah_end = ?, ayah_end = ?, page_end = ?, line_end = ?, 
                 lines_count = ?, 
                 tahsin_level = ?, tahsin_score = ?, 
                 tutor_notes = ? 
              WHERE id = ?",
-            [$studentId, $monthNum, $studentType, $surahStart, $ayahStart, $pageStart, $surahEnd, $ayahEnd, $pageEnd, $linesCount, $tahsinLevel, $tahsinScore, $tutorNotes, $id]
+            [$studentId, $monthNum, $studentType, $surahStart, $ayahStart, $pageStart, $lineStart, $surahEnd, $ayahEnd, $pageEnd, $lineEnd, $linesCount, $tahsinLevel, $tahsinScore, $tutorNotes, $id]
         );
 
         // Hitung ulang kombinasi baru & kombinasi lama jika siswa/bulan berubah
@@ -1921,6 +1956,68 @@ class TahfidzController extends Controller {
             'is_juz'     => $lines >= 300,
             'is_half'    => $lines >= 150
         ]);
+        exit;
+    }
+
+    /**
+     * API Progres Highlight Mushaf Santri (Mushaf Madinah Interaktif)
+     */
+    public function apiStudentMushafProgress(): void {
+        $this->requireRole(['guru_tahfidz', 'koor_tahfidz', 'kepala_sekolah', 'deputi_pendidikan', 'operator_yayasan']);
+        self::ensureMushafLineColumns();
+        header('Content-Type: application/json; charset=utf-8');
+
+        $studentId = (int)($_GET['student_id'] ?? 0);
+        if ($studentId <= 0) {
+            echo json_encode(['ok' => false, 'message' => 'student_id tidak valid']);
+            exit;
+        }
+        $this->assertStudentAccess($studentId);
+        $taId = (int)Auth::academicYearId();
+
+        $rows = Database::fetchAll(
+            "SELECT id, month_num, page_start, line_start, page_end, line_end,
+                    surah_start, ayah_start, surah_end, ayah_end, lines_count
+             FROM tahfidz_setoran_siswa
+             WHERE student_id = ? AND academic_year_id = ?
+             ORDER BY id ASC",
+            [$studentId, $taId]
+        );
+
+        $segments = [];
+        $lastPage = 582; // Default awal Juz 30 bila belum ada setoran
+        $lastLine = null;
+
+        foreach ($rows as $r) {
+            $ps = (int)($r['page_start'] ?? 0);
+            $pe = (int)($r['page_end'] ?? 0);
+            if ($ps <= 0 || $pe <= 0) continue;
+            $ls = $r['line_start'] !== null ? (int)$r['line_start'] : 1;
+            $le = $r['line_end'] !== null ? (int)$r['line_end'] : 15;
+            $segments[] = [
+                'id'          => (int)$r['id'],
+                'month_num'   => (int)$r['month_num'],
+                'page_start'  => $ps,
+                'line_start'  => $ls,
+                'page_end'    => $pe,
+                'line_end'    => $le,
+                'surah_start' => (int)$r['surah_start'],
+                'ayah_start'  => (int)$r['ayah_start'],
+                'surah_end'   => (int)$r['surah_end'],
+                'ayah_end'    => (int)$r['ayah_end'],
+                'lines_count' => (int)$r['lines_count'],
+            ];
+            $lastPage = $pe;
+            $lastLine = $r['line_end'] !== null ? (int)$r['line_end'] : null;
+        }
+
+        echo json_encode([
+            'ok'         => true,
+            'student_id' => $studentId,
+            'last_page'  => $lastPage,
+            'last_line'  => $lastLine,
+            'segments'   => $segments,
+        ], JSON_UNESCAPED_UNICODE);
         exit;
     }
 

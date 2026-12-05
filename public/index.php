@@ -227,6 +227,7 @@ Router::get('/tahfidz/rapor-pdf/:id', [TahfidzController::class, 'printRaporTahf
 Router::get('/tahfidz/baseline', [TahfidzController::class, 'baseline']);
 Router::post('/tahfidz/baseline/save', [TahfidzController::class, 'saveBaseline']);
 Router::get('/api/mushaf-calc', [TahfidzController::class, 'apiCalculateLines']);
+Router::get('/tahfidz/api/student-mushaf-progress', [TahfidzController::class, 'apiStudentMushafProgress']);
 
 // 7. AKFI Assessment Engine (10 Positions, 3-Tier Approval, Self & Superior)
 Router::get('/akfi/pribadi', [AkfiController::class, 'pribadi']);
