@@ -59,22 +59,23 @@ $curMonth = (int)date('n');
     box-shadow: inset 0 0 0 4px #faf3e0, 0 4px 14px rgba(0, 0, 0, 0.06);
 }
 .mushaf-surah-banner {
-    background: linear-gradient(90deg, #f3e8c8 0%, #faf3e0 50%, #f3e8c8 100%);
-    border: 1px solid #d4b87a;
-    border-radius: 8px;
+    background: linear-gradient(90deg, #ead8a8 0%, #fbf5e4 50%, #ead8a8 100%);
+    border: 1.5px solid #b99346;
+    border-radius: 10px;
     text-align: center;
-    padding: 6px 12px;
-    margin: 8px 0 4px 0;
+    padding: 7px 14px;
+    margin: 10px 0 6px 0;
     font-weight: 700;
-    color: #5c4314;
-    font-size: 0.92rem;
+    color: #4f370f;
+    font-size: 0.94rem;
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55);
 }
 .mushaf-basmalah {
     font-family: 'MushafUthmani', 'Amiri', 'Traditional Arabic', serif;
     text-align: center;
-    font-size: 1.35rem;
+    font-size: 1.38rem;
     color: #1e293b;
-    padding: 4px 0 6px 0;
+    padding: 2px 0 8px 0;
     direction: rtl;
 }
 .mushaf-line {
@@ -82,32 +83,57 @@ $curMonth = (int)date('n');
     align-items: center;
     gap: 10px;
     direction: rtl;
-    padding: 6px 10px;
+    padding: 5px 8px;
     border-bottom: 1px dashed rgba(212, 184, 122, 0.45);
     border-radius: 6px;
-    cursor: pointer;
     user-select: none;
-    transition: background 0.14s ease, border-color 0.14s ease;
     position: relative;
 }
 .mushaf-line:last-child {
     border-bottom: none;
 }
-.mushaf-line:hover {
-    background: rgba(13, 148, 136, 0.08);
+.mushaf-seg {
+    display: inline;
+    padding: 2px 3px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.12s ease, box-shadow 0.12s ease;
 }
-.mushaf-line.is-history {
-    background: rgba(220, 252, 231, 0.85);
-    border-right: 4px solid #16a34a;
+.mushaf-seg:hover {
+    background: rgba(13, 148, 136, 0.12);
 }
-.mushaf-line.is-selected {
-    background: rgba(186, 230, 253, 0.92) !important;
-    border-right: 4px solid #0284c7 !important;
-    box-shadow: inset 0 0 0 1px rgba(2, 132, 199, 0.35);
+.mushaf-seg.is-history {
+    background: rgba(220, 252, 231, 0.92);
+    border-bottom: 2px solid #16a34a;
 }
-.mushaf-line.is-start-anchor {
-    background: rgba(254, 243, 199, 0.95) !important;
-    border-right: 4px solid #d97706 !important;
+.mushaf-seg.is-selected {
+    background: rgba(186, 230, 253, 0.96) !important;
+    border-bottom: 2px solid #0284c7 !important;
+    box-shadow: inset 0 0 0 1px rgba(2, 132, 199, 0.25);
+}
+.mushaf-seg.is-start-anchor {
+    background: rgba(254, 243, 199, 0.98) !important;
+    border-bottom: 2px solid #d97706 !important;
+}
+.mushaf-ayah-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 23px;
+    height: 23px;
+    padding: 0 5px;
+    margin: 0 3px 0 6px;
+    border-radius: 999px;
+    border: 1.5px solid #b48a3c;
+    background: radial-gradient(circle, #fffdf5 55%, #f3e4bc 100%);
+    color: #5c4314;
+    font-family: 'MushafUthmani', 'Amiri', serif;
+    font-size: 0.78rem;
+    font-weight: 700;
+    line-height: 1;
+    vertical-align: middle;
+    white-space: nowrap;
+    box-shadow: 0 1px 2px rgba(92, 67, 20, 0.12);
 }
 .mushaf-line-num {
     direction: ltr;
@@ -122,14 +148,6 @@ $curMonth = (int)date('n');
     display: inline-flex;
     align-items: center;
     justify-content: center;
-}
-.mushaf-line.is-history .mushaf-line-num {
-    background: #16a34a;
-    color: #ffffff;
-}
-.mushaf-line.is-selected .mushaf-line-num {
-    background: #0284c7;
-    color: #ffffff;
 }
 .mushaf-line-text {
     flex: 1;
@@ -1022,17 +1040,21 @@ async function openMushafModal(prefix) {
         btnLast.style.display = 'none';
     }
 
-    // Jika sedang Edit dan punya page_start/line_start, tampilkan langsung
+    // Jika sedang Edit dan punya rentang surah/ayat atau halaman, tampilkan langsung
     if (mushafTargetPrefix === 'edit_') {
         const eps = parseInt(document.getElementById('edit_page_start')?.value || '0', 10);
         const epe = parseInt(document.getElementById('edit_page_end')?.value || '0', 10);
-        const els = parseInt(document.getElementById('edit_line_start')?.value || '0', 10);
-        const ele = parseInt(document.getElementById('edit_line_end')?.value || '0', 10);
+        const els = parseInt(document.getElementById('edit_line_start')?.value || '1', 10) || 1;
+        const ele = parseInt(document.getElementById('edit_line_end')?.value || '15', 10) || 15;
+        const ess = parseInt(document.getElementById('edit_surah_start')?.value || '0', 10);
+        const eas = parseInt(document.getElementById('edit_ayah_start')?.value || '0', 10);
+        const ese = parseInt(document.getElementById('edit_surah_end')?.value || '0', 10);
+        const eae = parseInt(document.getElementById('edit_ayah_end')?.value || '0', 10);
         if (eps >= 1 && eps <= 604) {
             initialPage = eps;
-            if (els >= 1 && ele >= 1 && epe >= 1) {
-                mushafSelStart = { p: eps, ln: els };
-                mushafSelEnd = { p: epe, ln: ele };
+            if (ess >= 1 && eas >= 1 && ese >= 1 && eae >= 1 && epe >= 1) {
+                mushafSelStart = { p: eps, ln: els, s: ess, a: eas };
+                mushafSelEnd = { p: epe, ln: ele, s: ese, a: eae };
             }
         }
     }
@@ -1071,22 +1093,35 @@ function stepMushafPage(delta) {
     goToMushafPage(mushafCurrentPage + delta);
 }
 
-function compareLinePos(a, b) {
+function toArabicDigits(num) {
+    const digits = ['\u0660', '\u0661', '\u0662', '\u0663', '\u0664', '\u0665', '\u0666', '\u0667', '\u0668', '\u0669'];
+    return String(num).replace(/\d/g, d => digits[Number(d)]);
+}
+
+function ayahKey(s, a) {
+    return (Number(s) * 1000) + Number(a);
+}
+
+function compareAyahPos(a, b) {
+    const ka = ayahKey(a.s, a.a);
+    const kb = ayahKey(b.s, b.a);
+    if (ka !== kb) return ka - kb;
     if (a.p !== b.p) return a.p - b.p;
     return a.ln - b.ln;
 }
 
-function isLineInRange(p, ln, start, end) {
-    const cur = { p, ln };
-    return compareLinePos(cur, start) >= 0 && compareLinePos(cur, end) <= 0;
+function isAyahInRange(s, a, startPos, endPos) {
+    const cur = ayahKey(s, a);
+    return cur >= ayahKey(startPos.s, startPos.a) && cur <= ayahKey(endPos.s, endPos.a);
 }
 
-function isLineInStudentHistory(p, ln) {
+function isAyahInStudentHistory(s, a) {
     const segs = mushafStudentProgress.segments || [];
+    const cur = ayahKey(s, a);
     for (let i = 0; i < segs.length; i++) {
-        const s = segs[i];
-        if (isLineInRange(p, ln, { p: s.page_start, ln: s.line_start }, { p: s.page_end, ln: s.line_end })) {
-            return s;
+        const seg = segs[i];
+        if (cur >= ayahKey(seg.surah_start, seg.ayah_start) && cur <= ayahKey(seg.surah_end, seg.ayah_end)) {
+            return seg;
         }
     }
     return null;
@@ -1113,8 +1148,8 @@ async function goToMushafPage(pageNum) {
         document.getElementById('mushafHeaderLeft').textContent = 'Juz ' + pageObj.j;
         document.getElementById('mushafHeaderRight').textContent = 'Halaman ' + pageObj.p;
 
-        if (pageObj.lines && pageObj.lines.length > 0) {
-            const firstSurah = pageObj.lines[0].ss;
+        if (pageObj.lines && pageObj.lines.length > 0 && pageObj.lines[0].segs && pageObj.lines[0].segs.length > 0) {
+            const firstSurah = pageObj.lines[0].segs[0].s;
             const surahSel = document.getElementById('mushafSurahSelect');
             if (surahSel) surahSel.value = firstSurah;
             const sMeta = (idx.surahs || []).find(x => Number(x.num) === Number(firstSurah));
@@ -1136,7 +1171,7 @@ function renderMushafPageLines(pageObj, idx) {
     let normStart = null;
     let normEnd = null;
     if (mushafSelStart && mushafSelEnd) {
-        if (compareLinePos(mushafSelStart, mushafSelEnd) <= 0) {
+        if (compareAyahPos(mushafSelStart, mushafSelEnd) <= 0) {
             normStart = mushafSelStart;
             normEnd = mushafSelEnd;
         } else {
@@ -1150,7 +1185,7 @@ function renderMushafPageLines(pageObj, idx) {
         if (line.ns && line.ns.length > 0) {
             line.ns.forEach(sNum => {
                 const sMeta = (idx.surahs || []).find(x => Number(x.num) === Number(sNum));
-                const sName = sMeta ? (sMeta.num + '. ' + sMeta.name_id + ' (' + sMeta.name_ar + ')') : ('Surah ' + sNum);
+                const sName = sMeta ? (sMeta.num + '. ' + sMeta.name_id + ' &bull; ' + sMeta.name_ar + ' (' + sMeta.verses + ' Ayat)') : ('Surah ' + sNum);
                 html += `<div class="mushaf-surah-banner">${sName}</div>`;
                 if (Number(sNum) !== 1 && Number(sNum) !== 9) {
                     html += `<div class="mushaf-basmalah">&#1576;&#1616;&#1587;&#1618;&#1605;&#1616; &#1575;&#1604;&#1604;&#1617;&#1614;&#1607;&#1616; &#1575;&#1604;&#1585;&#1617;&#1614;&#1581;&#1618;&#1605;&#1614;&#1648;&#1606;&#1616; &#1575;&#1604;&#1585;&#1617;&#1614;&#1581;&#1616;&#1610;&#1605;&#1616;</div>`;
@@ -1158,39 +1193,46 @@ function renderMushafPageLines(pageObj, idx) {
             });
         }
 
-        const hist = isLineInStudentHistory(pageObj.p, line.ln);
-        let cls = 'mushaf-line';
-        if (hist) cls += ' is-history';
+        const segsHtml = (line.segs || []).map(seg => {
+            const hist = isAyahInStudentHistory(seg.s, seg.a);
+            let segCls = 'mushaf-seg';
+            if (hist) segCls += ' is-history';
 
-        if (normStart && normEnd) {
-            if (isLineInRange(pageObj.p, line.ln, normStart, normEnd)) {
-                cls += ' is-selected';
+            if (normStart && normEnd) {
+                if (isAyahInRange(seg.s, seg.a, normStart, normEnd)) {
+                    segCls += ' is-selected';
+                }
+            } else if (mushafSelStart && mushafSelStart.s === seg.s && mushafSelStart.a === seg.a) {
+                segCls += ' is-start-anchor';
             }
-        } else if (mushafSelStart && mushafSelStart.p === pageObj.p && mushafSelStart.ln === line.ln) {
-            cls += ' is-start-anchor';
-        }
 
-        const titleTip = hist
-            ? `Sudah disetor (Bulan ${hist.month_num}: QS ${hist.surah_start}:${hist.ayah_start} - ${hist.surah_end}:${hist.ayah_end})`
-            : `Baris ${line.ln} (QS ${line.ss}:${line.as} - ${line.se}:${line.ae})`;
+            const sMeta = (idx.surahs || []).find(x => Number(x.num) === Number(seg.s));
+            const sLabel = sMeta ? sMeta.name_id : ('QS ' + seg.s);
+            const titleTip = hist
+                ? `Sudah disetor (Bulan ${hist.month_num}: QS ${hist.surah_start}:${hist.ayah_start} - ${hist.surah_end}:${hist.ayah_end})`
+                : `${sLabel} Ayat ${seg.a} (Baris ${line.ln})`;
+            const badgeHtml = seg.end
+                ? `<span class="mushaf-ayah-badge">${toArabicDigits(seg.a)}</span>`
+                : '';
 
-        html += `<div class="${cls}" onclick="onTapMushafLine(${pageObj.p}, ${line.ln})" title="${titleTip}">
+            return `<span class="${segCls}" onclick="onTapMushafAyah(${pageObj.p}, ${line.ln}, ${seg.s}, ${seg.a})" title="${titleTip}">${seg.t}${badgeHtml}</span>`;
+        }).join(' ');
+
+        html += `<div class="mushaf-line">
             <span class="mushaf-line-num">${line.ln}</span>
-            <div class="mushaf-line-text">${line.t}</div>
+            <div class="mushaf-line-text">${segsHtml}</div>
         </div>`;
     });
 
     container.innerHTML = html;
 }
 
-async function onTapMushafLine(p, ln) {
+async function onTapMushafAyah(p, ln, s, a) {
     if (!mushafSelStart || (mushafSelStart && mushafSelEnd)) {
-        // Mulai pilihan baru (langsung pilih 1 baris sebagai anchor, siap diperpanjang)
-        mushafSelStart = { p, ln };
+        mushafSelStart = { p, ln, s, a };
         mushafSelEnd = null;
     } else {
-        // Ketukan kedua -> set akhir rentang
-        mushafSelEnd = { p, ln };
+        mushafSelEnd = { p, ln, s, a };
     }
 
     const pageObj = await getMushafPageData(mushafCurrentPage);
@@ -1207,43 +1249,66 @@ async function recomputeMushafSelection() {
     }
 
     const rawEnd = mushafSelEnd || mushafSelStart;
-    const start = compareLinePos(mushafSelStart, rawEnd) <= 0 ? mushafSelStart : rawEnd;
-    const end = compareLinePos(mushafSelStart, rawEnd) <= 0 ? rawEnd : mushafSelStart;
+    const start = compareAyahPos(mushafSelStart, rawEnd) <= 0 ? mushafSelStart : rawEnd;
+    const end = compareAyahPos(mushafSelStart, rawEnd) <= 0 ? rawEnd : mushafSelStart;
+    const startKey = ayahKey(start.s, start.a);
+    const endKey = ayahKey(end.s, end.a);
 
-    let totalLines = 0;
-    let firstLineObj = null;
-    let lastLineObj = null;
+    let totalLinesFloat = 0.0;
+    let firstPage = 0;
+    let firstLine = 0;
+    let lastPage = 0;
+    let lastLine = 0;
 
     for (let p = start.p; p <= end.p; p++) {
         const pageObj = await getMushafPageData(p);
         if (!pageObj || !pageObj.lines) continue;
-        const minLn = (p === start.p) ? start.ln : 1;
-        const maxLn = (p === end.p) ? end.ln : 15;
         pageObj.lines.forEach(l => {
-            if (l.ln >= minLn && l.ln <= maxLn) {
-                totalLines++;
-                if (!firstLineObj) firstLineObj = l;
-                lastLineObj = l;
+            const segs = l.segs || [];
+            let totalChars = 0;
+            let selChars = 0;
+            segs.forEach(seg => {
+                const len = Math.max(2, String(seg.t || '').replace(/\s+/g, '').length + (seg.end ? 2 : 0));
+                totalChars += len;
+                const k = ayahKey(seg.s, seg.a);
+                if (k >= startKey && k <= endKey) {
+                    selChars += len;
+                }
+            });
+            if (selChars > 0 && totalChars > 0) {
+                const ratio = selChars >= totalChars ? 1.0 : (selChars / totalChars);
+                totalLinesFloat += ratio;
+                if (!firstPage) {
+                    firstPage = p;
+                    firstLine = l.ln;
+                }
+                lastPage = p;
+                lastLine = l.ln;
             }
         });
     }
 
-    if (!firstLineObj || !lastLineObj || totalLines <= 0) {
+    if (!firstPage || totalLinesFloat <= 0) {
         mushafComputedResult = null;
         updateMushafFooterStatus();
         return;
     }
 
+    const linesRounded = Math.max(1, Math.round(totalLinesFloat));
+    const linesDecimal = Math.round(totalLinesFloat * 10) / 10;
+
     mushafComputedResult = {
-        page_start: start.p,
-        line_start: start.ln,
-        page_end: end.p,
-        line_end: end.ln,
-        lines_count: totalLines,
-        surah_start: firstLineObj.ss,
-        ayah_start: firstLineObj.as,
-        surah_end: lastLineObj.se,
-        ayah_end: lastLineObj.ae,
+        page_start: firstPage,
+        line_start: firstLine,
+        page_end: lastPage,
+        line_end: lastLine,
+        lines_count: linesRounded,
+        lines_decimal: linesDecimal,
+        surah_start: start.s,
+        ayah_start: start.a,
+        surah_end: end.s,
+        ayah_end: end.a,
+        surah_span: Math.max(1, end.s - start.s + 1),
         is_single_anchor: !mushafSelEnd
     };
     updateMushafFooterStatus();
@@ -1255,7 +1320,7 @@ function updateMushafFooterStatus() {
     if (!statusEl || !applyBtn) return;
 
     if (!mushafComputedResult) {
-        statusEl.innerHTML = 'Belum ada baris dipilih. Ketuk <strong>baris awal</strong> &rarr; ketuk <strong>baris akhir</strong> (boleh lintas halaman).';
+        statusEl.innerHTML = 'Belum ada ayat dipilih. Ketuk <strong>ayat awal</strong> &rarr; ketuk <strong>ayat akhir</strong> (bisa tengah baris, lintas surat, &amp; lintas halaman).';
         applyBtn.disabled = true;
         return;
     }
@@ -1266,11 +1331,17 @@ function updateMushafFooterStatus() {
     const s1Name = s1Opt ? s1Opt.text.split('(')[0].trim() : ('QS ' + r.surah_start);
     const s2Name = s2Opt ? s2Opt.text.split('(')[0].trim() : ('QS ' + r.surah_end);
 
+    const decNote = (r.lines_decimal !== r.lines_count)
+        ? ` <span style="font-size:0.75rem; color:#64748b; font-weight:500;">(riil ${r.lines_decimal} baris)</span>`
+        : '';
+    const surahBadge = r.surah_span > 1
+        ? ` <span class="badge badge-info" style="font-size:10.5px;">Lintas ${r.surah_span} Surah</span>`
+        : '';
     const anchorNote = r.is_single_anchor
-        ? '<span style="color:#d97706; font-weight:600;"> (Ketuk baris akhir untuk rentang, atau langsung Terapkan 1 baris ini)</span>'
+        ? '<span style="color:#d97706; font-weight:600;"> (Ketuk ayat akhir untuk rentang, atau langsung Terapkan)</span>'
         : '';
 
-    statusEl.innerHTML = `<strong style="color:#0f766e;">${r.lines_count} Baris Terpilih</strong>${anchorNote}<br>` +
+    statusEl.innerHTML = `<strong style="color:#0f766e;">${r.lines_count} Baris Terpilih</strong>${decNote}${surahBadge}${anchorNote}<br>` +
         `<span style="font-size:0.78rem; color:#475569;">${s1Name} Ayat ${r.ayah_start} &rarr; ${s2Name} Ayat ${r.ayah_end} (Hal ${r.page_start} Brs ${r.line_start} &ndash; Hal ${r.page_end} Brs ${r.line_end})</span>`;
     applyBtn.disabled = false;
 }

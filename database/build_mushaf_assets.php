@@ -160,24 +160,33 @@ for ($p = 1; $p <= 604; $p++) {
         foreach ($words as $w) {
             $ln = (int)($w['line_number'] ?? 0);
             if ($ln <= 0) continue;
+
+            $charType = (string)($w['char_type_name'] ?? 'word');
             $txt = trim((string)($w['text_uthmani'] ?? ''));
-            if ($txt === '') continue;
 
             if (!isset($linesMap[$ln])) {
                 $linesMap[$ln] = [
                     'ln' => $ln,
-                    'words' => [],
-                    'ss' => $surahNum,
-                    'as' => $ayahNum,
-                    'se' => $surahNum,
-                    'ae' => $ayahNum,
+                    'segs' => [],
                     'ns' => [],
                 ];
             }
 
-            $linesMap[$ln]['words'][] = $txt;
-            $linesMap[$ln]['se'] = $surahNum;
-            $linesMap[$ln]['ae'] = $ayahNum;
+            $segKey = $surahNum . ':' . $ayahNum;
+            if (!isset($linesMap[$ln]['segs'][$segKey])) {
+                $linesMap[$ln]['segs'][$segKey] = [
+                    's' => $surahNum,
+                    'a' => $ayahNum,
+                    'words' => [],
+                    'end' => 0,
+                ];
+            }
+
+            if ($charType === 'end') {
+                $linesMap[$ln]['segs'][$segKey]['end'] = 1;
+            } elseif ($txt !== '') {
+                $linesMap[$ln]['segs'][$segKey]['words'][] = $txt;
+            }
 
             // Tandai bila ayat 1 kata pertama dimulai di baris ini
             if ($ayahNum === 1 && (int)($w['position'] ?? 0) === 1) {
@@ -191,13 +200,18 @@ for ($p = 1; $p <= 604; $p++) {
     ksort($linesMap);
     $linesOut = [];
     foreach ($linesMap as $ln => $item) {
+        $segsOut = [];
+        foreach ($item['segs'] as $seg) {
+            $segsOut[] = [
+                's' => $seg['s'],
+                'a' => $seg['a'],
+                't' => implode(' ', $seg['words']),
+                'end' => $seg['end'],
+            ];
+        }
         $row = [
             'ln' => $item['ln'],
-            't'  => implode(' ', $item['words']),
-            'ss' => $item['ss'],
-            'as' => $item['as'],
-            'se' => $item['se'],
-            'ae' => $item['ae'],
+            'segs' => $segsOut,
         ];
         if (!empty($item['ns'])) {
             $row['ns'] = $item['ns'];

@@ -1,7 +1,7 @@
 # MASEKO / AKFIOKE — Sistem Manajemen Sekolah Terpadu & Penilaian Kinerja (AKFI)
 ### Yayasan Islam Al Kahfi Batam
 
-> *Terakhir diperbarui: 05 Desember 2026 (Mushaf Madinah Interaktif Full Lokal 604 Halaman × 15 Baris pada `/tahfidz/setoran-siswa`, Kartu Auto-Data Collector Sistem + Keterangan Sumber Data & Nilai 0 Indikator Kosong pada Rapor AKFI Deputi `/deputi/rapor`, Sinkronisasi otomatis KPI Per Kelas Tab 1 ke Papan Kanban & Tabel List Master Mapel Tab 2 di `/subjects` termasuk 2 KPI `TAHTA` & hitungan kelas unik, Toggle Enable/Disable Ujian Tertulis TAHTA oleh Wali Kelas & Perbaikan 7 Temuan Alur TAHTA, Grafik Radar Polygon Profil Siswa `/students/profile/:id`, Blok Menu & Hak Akses Wali Kelas `GURU KB/TK` `guru_tk`)*
+> *Terakhir diperbarui: 05 Desember 2026 (Upgrade Mushaf Madinah Interaktif Full Lokal 604 Halaman: Seleksi Presisi Tengah Baris, Lintas Banyak Surat, & Ornamen Nomor Ayat pada `/tahfidz/setoran-siswa`, Kartu Auto-Data Collector Sistem + Keterangan Sumber Data & Nilai 0 Indikator Kosong pada Rapor AKFI Deputi `/deputi/rapor`, Sinkronisasi otomatis KPI Per Kelas Tab 1 ke Papan Kanban & Tabel List Master Mapel Tab 2 di `/subjects` termasuk 2 KPI `TAHTA` & hitungan kelas unik)*
 
 Aplikasi web enterprise yang dikembangkan khusus untuk **Yayasan Islam Al Kahfi Batam** menggunakan **PHP 8.x Native + MariaDB/MySQL**, dirancang responsif dengan orientasi **Sidebar**, dukungan **Progressive Web App (PWA)**, multi-role switcher, **Delegasi Izin Switch Akun**, filter **Tahun Ajaran & Semester (Opsi B: 1 TA = 2 Semester Juli–Juni)** global, penyimpanan multi-tier (**Hot & Cold Storage NAS**), serta berjalan secara **offline-ready** tanpa ketergantungan CDN eksternal.
 
